@@ -12,7 +12,7 @@ export function parseMediaName(name: string): ParsedName | null {
   const base = name.replace(/\.[^.]+$/, ''); // strip extension
   // Match patterns like: 1, 01, 001, 1-1, 1_2, 1a, 1-2, 01-3
   const match = base.match(/^0*(\d+)(?:[-_](\d+))?([a-z])?$/i);
-  if (!match) return null;
+  if (!match) return parseMediaNameLoose(base);
   const segment = parseInt(match[1], 10);
   let subIndex = 0;
   if (match[2]) {
@@ -23,6 +23,30 @@ export function parseMediaName(name: string): ParsedName | null {
   }
   if (isNaN(segment) || segment < 1) return null;
   return { segment, subIndex };
+}
+
+/**
+ * Fallback for names the strict pattern rejects (names that already worked
+ * are never affected). Accepts common real-world names:
+ *   "1 (2).jpg" → seg 1 sub 2 · "Scene 12.png" → seg 12 · "image_03.jpg" → seg 3
+ *   "img-4-2.jpg" → seg 4 sub 2 · "Segment 7a.jpg" → seg 7 sub 1 · "12 - title.jpg" → seg 12
+ */
+function parseMediaNameLoose(base: string): ParsedName | null {
+  const b = base.trim();
+  // "N (M)" — Windows duplicate naming
+  let m = b.match(/^\D{0,20}?0*(\d{1,4})\s*\((\d{1,3})\)$/);
+  if (m) return ok(+m[1], +m[2]);
+  // "N - anything" / "N. anything" / "N_title" — leading number then text
+  m = b.match(/^0*(\d{1,4})(?:\s*[-_.)]\s*|\s+)(?!\d)\S.*$/);
+  if (m) return ok(+m[1], 0);
+  // "word N", "word_N", "word-N-M", "wordNa" — short text prefix then number(s) at the end
+  // (a digit run longer than 4 incl. zeros is a camera/serial number like DSC0001234 → not a segment)
+  m = b.match(/^[^\d]{1,20}?[\s_-]*(\d{1,4})(?:[\s_-]+0*(\d{1,3}))?([a-z])?$/i);
+  if (m) return ok(+m[1], m[2] ? +m[2] : m[3] ? m[3].toLowerCase().charCodeAt(0) - 96 : 0);
+  return null;
+  function ok(segment: number, subIndex: number): ParsedName | null {
+    return segment >= 1 ? { segment, subIndex } : null;
+  }
 }
 
 export function naturalSort(a: MediaItem, b: MediaItem): number {

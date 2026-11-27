@@ -20,7 +20,7 @@ export function isAudioFile(name: string): boolean {
 }
 
 export function isImageFile(name: string): boolean {
-  return /\.(jpg|jpeg|png|gif|webp|bmp|svg)$/i.test(name);
+  return /\.(jpg|jpeg|jpe|jfif|pjpeg|png|gif|webp|avif|bmp|svg)$/i.test(name);
 }
 
 export function isVideoFile(name: string): boolean {
@@ -179,4 +179,24 @@ export async function requestReadPermissions(handles: FileSystemHandle[]): Promi
       }
     }),
   );
+}
+
+/** Resolve a (possibly nested, "sub/1.jpg") relative path inside a directory handle. */
+export async function fileFromDir(dir: FileSystemDirectoryHandle, relPath: string): Promise<File> {
+  const parts = relPath.split('/').filter(Boolean);
+  let d: FileSystemDirectoryHandle = dir;
+  for (let i = 0; i < parts.length - 1; i++) d = await d.getDirectoryHandle(parts[i]);
+  const fh = await d.getFileHandle(parts[parts.length - 1]);
+  return fh.getFile();
+}
+
+/** List files in a directory handle, including up to 2 levels of subfolders. */
+export async function listDirFiles(dir: FileSystemDirectoryHandle, depth = 2, prefix = ''): Promise<{ path: string; handle: FileSystemFileHandle }[]> {
+  const out: { path: string; handle: FileSystemFileHandle }[] = [];
+  for await (const entry of (dir as any).values()) {
+    if (entry.name.startsWith('.')) continue;
+    if (entry.kind === 'file') out.push({ path: prefix + entry.name, handle: entry });
+    else if (entry.kind === 'directory' && depth > 0) out.push(...(await listDirFiles(entry, depth - 1, prefix + entry.name + '/')));
+  }
+  return out;
 }

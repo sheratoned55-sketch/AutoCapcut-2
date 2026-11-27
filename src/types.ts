@@ -27,8 +27,10 @@ export interface MediaItem {
   segment: number;
   /** sub-index for multiple media per segment */
   subIndex: number;
-  /** native: relative path from folder root; fallback: blob id */
+  /** native: relative path from folder root (may include subfolders "a/1.jpg"); fallback: blob id */
   handlePath?: string;
+  /** which picked folder the file lives in (native mode); absent = by kind (older projects) */
+  folder?: 'images' | 'videos';
   blobId?: string;
   size: number;
   /** video duration in seconds */
@@ -324,6 +326,21 @@ export interface SilenceSettings {
   minGap: number;
   /** removed ranges in source seconds */
   cuts: { start: number; end: number }[];
+}
+
+/** What a media-folder scan found — shown to the user so nothing is skipped silently. */
+export interface ScanReport {
+  at: number;
+  images: number;
+  videos: number;
+  /** media files whose names don't contain a usable segment number */
+  unnumbered: string[];
+  /** files that aren't supported images/videos (e.g. .heic, .txt) */
+  unsupported: string[];
+  /** numbered files with no matching segment (e.g. 45.jpg when the script has 40 segments) */
+  noSegment: string[];
+  /** folders we couldn't read (permission not granted) */
+  denied: string[];
 }
 
 export interface Recipe {

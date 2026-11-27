@@ -422,20 +422,20 @@ function SegmentsPanel(props: SegmentsPanelProps) {
 
 // ─── Shared media-URL resolver ────────────────────────────────
 
-export async function resolveMediaBlob(project: any, media: { id: string; kind: string; blobId?: string; handlePath?: string }): Promise<Blob | null> {
+export async function resolveMediaBlob(project: any, media: { id: string; kind: string; blobId?: string; handlePath?: string; folder?: 'images' | 'videos' }): Promise<Blob | null> {
   if (media.blobId) {
     const { getBlob } = await import('../lib/db');
     return (await getBlob(media.blobId)) || null;
   }
   if (project?.folders?.mode === 'native' && media.handlePath) {
-    const { verifyPermission } = await import('../lib/fs');
+    const { verifyPermission, fileFromDir } = await import('../lib/fs');
     const { getHandle } = await import('../lib/db');
-    const folderId = media.kind === 'video' ? project.folders.videosHandleId : project.folders.imagesHandleId;
+    const folderId = media.folder === 'videos' ? project.folders.videosHandleId : media.folder === 'images' ? project.folders.imagesHandleId
+      : media.kind === 'video' ? project.folders.videosHandleId : project.folders.imagesHandleId;
     if (folderId) {
       const dirHandle = await getHandle(folderId) as FileSystemDirectoryHandle | undefined;
       if (dirHandle && await verifyPermission(dirHandle)) {
-        const fileHandle = await dirHandle.getFileHandle(media.handlePath);
-        return fileHandle.getFile();
+        try { return await fileFromDir(dirHandle, media.handlePath); } catch { return null; }
       }
     }
   }

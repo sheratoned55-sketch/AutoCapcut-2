@@ -69,6 +69,7 @@ export function MediaBin({ selectedMediaId, onSelectMedia }: { selectedMediaId?:
           <IconBtn title={t('Add media')} onClick={addMedia} disabled={!project.segments.length}><Plus size={15} /></IconBtn>
         </div>
       </div>
+      <ScanReportBox />
       <div className="p-2 space-y-2 border-b border-ink-700 shrink-0">
         <div className="relative">
           <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-ink-400" />
@@ -156,6 +157,40 @@ export function MediaBin({ selectedMediaId, onSelectMedia }: { selectedMediaId?:
               <Trash2 size={12} /> Clear
             </Btn>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What the last media-folder scan found and skipped — so images never vanish silently. */
+function ScanReportBox() {
+  const store = useStore();
+  const r = store.scanReport;
+  const p = store.currentProject!;
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const hasFolders = !!(p.folders.imagesHandleId || p.folders.videosHandleId || p.folders.imagesBlobIds?.length || p.folders.videosBlobIds?.length);
+  if (!hasFolders) return null;
+  const skipped = r ? r.unnumbered.length + r.unsupported.length + r.noSegment.length : 0;
+  const bad = !!r && (r.denied.length > 0 || skipped > 0 || r.images + r.videos === 0);
+  const rescan = async () => { setBusy(true); try { await store.rescanMedia(); setOpen(true); } finally { setBusy(false); } };
+  return (
+    <div data-qa="scan-report" className={`mx-2 mt-2 rounded border px-2 py-1.5 text-2xs ${bad ? 'border-amber-500/50 bg-amber-500/10 text-amber-200' : 'border-ink-600 bg-ink-900 text-ink-300'}`}>
+      <div className="flex items-center gap-1.5">
+        <span className="flex-1">
+          {!r ? 'Media folder not scanned yet.' : r.denied.length ? `No access to ${r.denied.join(', ')}.` : `${r.images} image${r.images === 1 ? '' : 's'}, ${r.videos} video${r.videos === 1 ? '' : 's'} found${skipped ? ` · ${skipped} skipped` : ''}.`}
+        </span>
+        {r && (skipped > 0 || r.denied.length > 0) && <button className="underline hover:text-white" onClick={() => setOpen(!open)}>{open ? 'hide' : 'why?'}</button>}
+        <button className="underline hover:text-white disabled:opacity-50" disabled={busy} onClick={rescan}>{busy ? 'scanning…' : 'scan again'}</button>
+      </div>
+      {open && r && (
+        <div className="mt-1.5 space-y-1.5 text-ink-200">
+          {r.denied.length > 0 && <p>Click <b>Reconnect</b> in the top bar (or “scan again”) and allow access to the folder.</p>}
+          {r.unnumbered.length > 0 && <div><b>No number in the name ({r.unnumbered.length})</b> — rename like <code>1.jpg</code>, <code>2.jpg</code>, <code>3-1.jpg</code> (or “Scene 4.jpg”, “5 - title.jpg”):<div className="text-ink-400 break-all">{r.unnumbered.slice(0, 12).join(', ')}{r.unnumbered.length > 12 ? ` … +${r.unnumbered.length - 12}` : ''}</div></div>}
+          {r.unsupported.length > 0 && <div><b>Not a supported image/video ({r.unsupported.length})</b> — use JPG, PNG, WEBP, AVIF or MP4, MOV, WEBM (iPhone HEIC: export as JPG):<div className="text-ink-400 break-all">{r.unsupported.slice(0, 12).join(', ')}{r.unsupported.length > 12 ? ` … +${r.unsupported.length - 12}` : ''}</div></div>}
+          {r.noSegment.length > 0 && <div><b>Number higher than your segments ({r.noSegment.length})</b> — add more script segments or renumber:<div className="text-ink-400 break-all">{r.noSegment.slice(0, 12).join(', ')}{r.noSegment.length > 12 ? ` … +${r.noSegment.length - 12}` : ''}</div></div>}
+          <p className="text-ink-400">After fixing names, press Process (or Rebuild) again.</p>
         </div>
       )}
     </div>

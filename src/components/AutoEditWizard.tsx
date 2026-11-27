@@ -7,7 +7,7 @@ import { gradeDef } from '../lib/fx';
 import { DOC_STYLES, docStyle, applyDocStyle } from '../lib/docstyles';
 import { VIDEO_STYLES, applyVideoStyle } from '../lib/videostyles';
 import { DEFAULT_AUDIO_MIX } from '../lib/audiomix';
-import { genId, isAudioFile, isImageFile, isVideoFile, pickFolder, persistAudioPart, persistFolder } from '../lib/fs';
+import { genId, isAudioFile, isImageFile, isVideoFile, pickFolder, persistAudioPart, persistFolder, requestReadPermissions } from '../lib/fs';
 import { Btn, Modal, Toggle, Select, pickFiles } from './ui';
 
 /** Documentary style → full setup for a new project (look + matching audio SFX). */
@@ -53,6 +53,8 @@ export function AutoEditWizard({ onClose, initialRecipe }: { onClose: () => void
 
   const create = async () => {
     if (!audio.length) { setErr('Add your voiceover audio first.'); return; }
+    // Grant folder access inside this click (the browser requires a user gesture).
+    if (media?.handle) await requestReadPermissions([media.handle]);
     setBusy(true); setErr('');
     try {
       const mode = media?.mode === 'native' ? 'native' : 'fallback';
