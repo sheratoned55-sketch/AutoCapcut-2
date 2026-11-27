@@ -1,6 +1,6 @@
 import { Muxer, ArrayBufferTarget, StreamTarget } from 'mp4-muxer';
 import { Clip, ClipAnimationConfig, ClipTransition, VideoExportSettings, ResolutionPreset, AspectRatio, ImageFit } from '../types';
-import { computeTransform, FrameTransform } from './animations';
+import { computeTransform, FrameTransform, hasAnimation } from './animations';
 import { transitionLayers, transitionFlash, TRANS_NONE_ID } from './transitions';
 
 // ─────────────────────────────────────────────────────────────────
@@ -132,6 +132,33 @@ export interface TimelineRenderCtx {
   W: number;
   H: number;
   fit: ImageFit;
+  // ─── optional v2 hooks (absent = original behaviour) ───
+  /** extra motion for a clip that has no user animation (auto Ken Burns) */
+  motion?: (clip: Clip, idx: number, localT: number) => FrameTransform | null;
+  /** global scale multiplier (keyword punch-in) */
+  punch?: (time: number) => number;
+  /** css filter used while drawing a clip (colour grade) */
+  filterFor?: (mediaId: string, src: DrawSource | null) => string;
+  /** overlays drawn after the picture (tints, grain, templates, captions) */
+  post?: (ctx: Ctx2D, time: number, clip: Clip | null, idx: number) => void;
+}
+
+function clipTransform(r: TimelineRenderCtx, c: Clip, idx: number, localT: number): FrameTransform {
+  const cfg = r.animCfgs[c.media.id];
+  let base = { ...computeTransform(cfg, localT, c.duration) };
+  if (r.motion && !hasAnimation(cfg)) {
+    const m = r.motion(c, idx, localT);
+    if (m) base = { ...base, scale: base.scale * m.scale, translateX: base.translateX + m.translateX, translateY: base.translateY + m.translateY, rotate: base.rotate + m.rotate };
+  }
+  return base;
+}
+
+function drawLayer(ctx: Ctx2D, r: TimelineRenderCtx, mediaId: string, t: FrameTransform, clearBg: boolean) {
+  const src = r.getSource(mediaId);
+  const f = r.filterFor ? r.filterFor(mediaId, src) : 'none';
+  if (f !== 'none') (ctx as any).filter = f;
+  drawFrame(ctx, src, t, r.W, r.H, r.fit, clearBg);
+  if (f !== 'none') (ctx as any).filter = 'none';
 }
 
 /**
@@ -143,10 +170,12 @@ export function renderTimelineFrame(ctx: Ctx2D, time: number, r: TimelineRenderC
   const clip = clipAt(r.clips, time);
   if (!clip) {
     ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, r.W, r.H); ctx.restore();
+    r.post?.(ctx, time, null, -1);
     return;
   }
   const idx = r.clips.indexOf(clip);
   const tcfg = r.transitions?.[clip.media.id];
+  const punch = r.punch ? r.punch(time) : 1;
 
   // Inside a transition window at the start of this clip → composite prev+curr.
   if (tcfg && tcfg.transId !== TRANS_NONE_ID && tcfg.duration > 0 && idx > 0 && time < clip.start + tcfg.duration) {
@@ -156,30 +185,35 @@ export function renderTimelineFrame(ctx: Ctx2D, time: number, r: TimelineRenderC
     ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, r.W, r.H); ctx.restore();
     for (const layer of transitionLayers(tcfg.transId, p)) {
       const c = layer.which === 'prev' ? prev : clip;
+      const cIdx = layer.which === 'prev' ? idx - 1 : idx;
       const localT = layer.which === 'prev'
         ? Math.min(time - prev.start, prev.duration)
         : time - clip.start;
-      const base = computeTransform(r.animCfgs[c.media.id], localT, c.duration);
+      const base = clipTransform(r, c, cIdx, localT);
       const merged: FrameTransform = {
-        scale: base.scale * layer.scale,
+        scale: base.scale * layer.scale * punch,
         translateX: base.translateX + layer.dx,
         translateY: base.translateY + layer.dy,
         rotate: base.rotate + (layer.rotate || 0),
         opacity: base.opacity * layer.alpha,
       };
-      drawFrame(ctx, r.getSource(c.media.id), merged, r.W, r.H, r.fit, false);
+      drawLayer(ctx, r, c.media.id, merged, false);
     }
     const flash = transitionFlash(tcfg.transId, p);
     if (flash && flash.alpha > 0) {
       ctx.save(); ctx.globalAlpha = Math.min(1, flash.alpha); ctx.fillStyle = flash.color;
+      if (tcfg.transId === 'film-burn') ctx.globalCompositeOperation = 'screen';
       ctx.fillRect(0, 0, r.W, r.H); ctx.restore();
     }
+    r.post?.(ctx, time, clip, idx);
     return;
   }
 
   // Normal single-clip frame.
-  const transform = computeTransform(r.animCfgs[clip.media.id], time - clip.start, clip.duration);
-  drawFrame(ctx, r.getSource(clip.media.id), transform, r.W, r.H, r.fit, true);
+  const transform = clipTransform(r, clip, idx, time - clip.start);
+  if (punch !== 1) transform.scale *= punch;
+  drawLayer(ctx, r, clip.media.id, transform, true);
+  r.post?.(ctx, time, clip, idx);
 }
 
 // ─── MP4 export ──────────────────────────────────────────────────
@@ -206,6 +240,13 @@ export interface VideoExportInput {
    * long videos don't exhaust RAM. Returns null (the file is already written).
    */
   nativeSink?: { write: (chunk: Uint8Array, position: number) => Promise<unknown> };
+  // ─── optional v2 ───
+  /** build the full render ctx (hooks: grade, captions, templates…) for the frame size */
+  renderCtxFactory?: (getSource: (id: string) => DrawSource | null, W: number, H: number) => TimelineRenderCtx;
+  /** silence-removal remap: output time → source time */
+  remap?: { outDuration: number; outToSrc: (t: number) => number; identity: boolean };
+  /** audio mixer (music, ducking, sfx, cuts); replaces the plain voice path */
+  mixerFactory?: (sampleRate: number, channels: number) => { totalSamples: number; render: (o0: number, n: number) => Float32Array };
 }
 
 export function webCodecsAvailable(): boolean {
@@ -255,7 +296,9 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
   const res = RESOLUTIONS[settings.resolution];
   const { w: W, h: H } = frameDims(settings.resolution, settings.aspectRatio || '16:9');
   const fps = settings.fps;
-  const total = Math.max(audioDuration, clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0));
+  const srcTotal = Math.max(audioDuration, clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0));
+  const remap = input.remap && !input.remap.identity ? input.remap : null;
+  const total = remap ? remap.outDuration : srcTotal;
   if (total <= 0) throw new Error('Nothing to export — the timeline is empty.');
   const totalFrames = Math.max(1, Math.ceil(total * fps));
 
@@ -271,9 +314,26 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
   if (!ctx) throw new Error('Could not create a 2D canvas context for rendering.');
 
   // Audio config
-  const hasAudio = !!audioBuffer && audioBuffer.length > 0;
-  const sampleRate = hasAudio ? audioBuffer!.sampleRate : 48000;
-  const channels = hasAudio ? Math.min(audioBuffer!.numberOfChannels, 2) : 2;
+  let sampleRate = audioBuffer && audioBuffer.length > 0 ? audioBuffer.sampleRate : 48000;
+  const channels = audioBuffer && audioBuffer.length > 0 ? Math.min(audioBuffer.numberOfChannels, 2) : 2;
+  // Pick an audio codec the encoder really supports: AAC at the source rate,
+  // else AAC at 48/44.1 kHz, else Opus at 48 kHz. With the v2 mixer any of
+  // these works because it resamples chunk-by-chunk.
+  let audioCodec: { mux: 'aac' | 'opus'; enc: string } = { mux: 'aac', enc: 'mp4a.40.2' };
+  if (input.mixerFactory) {
+    const AE: any = (globalThis as any).AudioEncoder;
+    const ok = async (codec: string, sr: number) => {
+      try { return !!(await AE?.isConfigSupported({ codec, sampleRate: sr, numberOfChannels: channels, bitrate: 128_000 }))?.supported; } catch { return false; }
+    };
+    const pick = (await ok('mp4a.40.2', sampleRate)) ? { c: audioCodec, sr: sampleRate }
+      : (await ok('mp4a.40.2', 48000)) ? { c: audioCodec, sr: 48000 }
+      : (await ok('mp4a.40.2', 44100)) ? { c: audioCodec, sr: 44100 }
+      : (await ok('opus', 48000)) ? { c: { mux: 'opus' as const, enc: 'opus' }, sr: 48000 }
+      : { c: audioCodec, sr: sampleRate };
+    audioCodec = pick.c; sampleRate = pick.sr;
+  }
+  const mixer = input.mixerFactory ? input.mixerFactory(sampleRate, channels) : null;
+  const hasAudio = (!!audioBuffer && audioBuffer.length > 0) || (!!mixer && mixer.totalSamples > 0);
 
   // Muxer — stream straight to disk when a native sink is given (memory-safe
   // for long videos), otherwise buffer in memory and return a Blob.
@@ -292,7 +352,7 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
   const muxer = new Muxer({
     target,
     video: { codec: 'avc', width: W, height: H, frameRate: fps },
-    ...(hasAudio ? { audio: { codec: 'aac', numberOfChannels: channels, sampleRate } } : {}),
+    ...(hasAudio ? { audio: { codec: audioCodec.mux, numberOfChannels: channels, sampleRate } } : {}),
     fastStart: streaming ? false : 'in-memory',
   } as any);
 
@@ -311,7 +371,9 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
   // Source provider for the unified renderer.
   const getSource = (mediaId: string): DrawSource | null =>
     imageBitmaps.get(mediaId) || videoElements?.get(mediaId) || null;
-  const renderCtx: TimelineRenderCtx = { clips, animCfgs: clipAnimations, transitions, getSource, W, H, fit };
+  const renderCtx: TimelineRenderCtx = input.renderCtxFactory
+    ? input.renderCtxFactory(getSource, W, H)
+    : { clips, animCfgs: clipAnimations, transitions, getSource, W, H, fit };
 
   // ── Video frames ──
   const frameDurUs = 1_000_000 / fps;
@@ -319,7 +381,7 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
   for (let i = 0; i < totalFrames; i++) {
     if (encoderError) throw new Error(`Video encoder error: ${encoderError.message || encoderError}`);
 
-    const time = i / fps;
+    const time = remap ? remap.outToSrc(i / fps) : i / fps;
     // Seek the current clip's video (if any) so it shows the right frame.
     const cur = clipAt(clips, time);
     if (cur && !cur.isImage) {
@@ -372,12 +434,12 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
         output: (chunk: any, meta: any) => muxer.addAudioChunk(chunk, meta),
         error: (e: any) => { audioErr = e; },
       });
-      audioEncoder.configure({ codec: 'mp4a.40.2', sampleRate, numberOfChannels: channels, bitrate: 128_000 });
+      audioEncoder.configure({ codec: audioCodec.enc, sampleRate, numberOfChannels: channels, bitrate: 128_000 });
 
-      const totalSamples = audioBuffer!.length;
+      const totalSamples = mixer ? mixer.totalSamples : audioBuffer!.length;
       const chunkFrames = 4096;
       const chData: Float32Array[] = [];
-      for (let c = 0; c < channels; c++) chData.push(audioBuffer!.getChannelData(c));
+      if (!mixer) for (let c = 0; c < channels; c++) chData.push(audioBuffer!.getChannelData(c));
 
       for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
         checkCancel();
@@ -385,8 +447,8 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
         const n = Math.min(chunkFrames, totalSamples - offset);
         // planar f32: [ch0 samples..., ch1 samples...]
         const vol = settings.audioVolume ?? 1;
-        const planar = new Float32Array(n * channels);
-        for (let c = 0; c < channels; c++) {
+        const planar = mixer ? mixer.render(offset, n) : new Float32Array(n * channels);
+        if (!mixer) for (let c = 0; c < channels; c++) {
           const srcCh = chData[c].subarray(offset, offset + n);
           if (vol === 1) {
             planar.set(srcCh, c * n);

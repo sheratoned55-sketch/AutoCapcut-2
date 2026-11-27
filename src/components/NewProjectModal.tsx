@@ -124,10 +124,10 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-      <div className="bg-neutral-900 border border-neutral-700 rounded-2xl w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto shadow-2xl">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-700">
+      <div className="bg-ink-850 border border-ink-600 rounded-2xl w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto shadow-2xl">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-ink-600">
           <h2 className="text-lg font-semibold text-white">New Project</h2>
-          <button onClick={onClose} className="text-neutral-400 hover:text-white transition-colors">
+          <button onClick={onClose} className="text-ink-300 hover:text-white transition-colors">
             <X size={20} />
           </button>
         </div>
@@ -141,23 +141,23 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
           )}
 
           <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2">Project Name</label>
+            <label className="block text-sm font-medium text-ink-200 mb-2">Project Name</label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="My Video Project"
-              className="w-full bg-neutral-800 border border-neutral-600 rounded-lg px-4 py-2.5 text-white placeholder-neutral-500 focus:outline-none focus:border-blue-500 transition-colors"
+              className="w-full bg-ink-750 border border-ink-500 rounded-lg px-4 py-2.5 text-white placeholder-ink-400 focus:outline-none focus:border-accent transition-colors"
             />
           </div>
 
           {/* Audio files */}
           <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2">Audio File(s) — Voiceover</label>
-            <p className="text-xs text-neutral-500 mb-2">Select one or more audio files (mp3, wav, m4a, aac, ogg). Multiple files are concatenated in order.</p>
+            <label className="block text-sm font-medium text-ink-200 mb-2">Audio File(s) — Voiceover</label>
+            <p className="text-xs text-ink-400 mb-2">Select one or more audio files (mp3, wav, m4a, aac, ogg). Multiple files are concatenated in order.</p>
             <button
               onClick={handlePickAudio}
-              className="w-full flex items-center gap-3 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 rounded-lg px-4 py-3 text-white transition-colors"
+              className="w-full flex items-center gap-3 bg-ink-750 hover:bg-ink-600 border border-ink-500 rounded-lg px-4 py-3 text-white transition-colors"
             >
               <FileAudio size={20} className="text-blue-400" />
               <span>{audioFiles.length === 0 ? 'Select audio file(s)' : 'Add more audio parts'}</span>
@@ -165,13 +165,13 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
             {audioFiles.length > 0 && (
               <div className="mt-2 space-y-1">
                 {audioFiles.map((f, i) => (
-                  <div key={i} className="flex items-center gap-2 bg-neutral-800/50 border border-neutral-700 rounded-lg px-3 py-2">
-                    <span className="text-xs text-neutral-400 font-mono w-6">{i + 1}.</span>
-                    <span className="text-sm text-neutral-200 flex-1 truncate">{f.name}</span>
-                    <button onClick={() => moveAudio(i, -1)} disabled={i === 0} className="text-neutral-400 hover:text-white disabled:opacity-30 transition-colors">
+                  <div key={i} className="flex items-center gap-2 bg-ink-750/50 border border-ink-600 rounded-lg px-3 py-2">
+                    <span className="text-xs text-ink-300 font-mono w-6">{i + 1}.</span>
+                    <span className="text-sm text-ink-100 flex-1 truncate">{f.name}</span>
+                    <button onClick={() => moveAudio(i, -1)} disabled={i === 0} className="text-ink-300 hover:text-white disabled:opacity-30 transition-colors">
                       <ChevronUp size={16} />
                     </button>
-                    <button onClick={() => moveAudio(i, 1)} disabled={i === audioFiles.length - 1} className="text-neutral-400 hover:text-white disabled:opacity-30 transition-colors">
+                    <button onClick={() => moveAudio(i, 1)} disabled={i === audioFiles.length - 1} className="text-ink-300 hover:text-white disabled:opacity-30 transition-colors">
                       <ChevronDown size={16} />
                     </button>
                     <button onClick={() => removeAudio(i)} className="text-red-400 hover:text-red-300 transition-colors">
@@ -185,11 +185,11 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
 
           {/* Images folder */}
           <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2">Images Folder</label>
-            <p className="text-xs text-neutral-500 mb-2">Contains images named by segment number: 1.jpg, 01.png, 001.jpg, 1-1.jpg, 1_2.jpg</p>
+            <label className="block text-sm font-medium text-ink-200 mb-2">Images Folder</label>
+            <p className="text-xs text-ink-400 mb-2">Contains images named by segment number: 1.jpg, 01.png, 001.jpg, 1-1.jpg, 1_2.jpg</p>
             <button
               onClick={handlePickImages}
-              className="w-full flex items-center gap-3 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 rounded-lg px-4 py-3 text-white transition-colors"
+              className="w-full flex items-center gap-3 bg-ink-750 hover:bg-ink-600 border border-ink-500 rounded-lg px-4 py-3 text-white transition-colors"
             >
               <Folder size={20} className="text-green-400" />
               <span>{imagesResult ? (typeof imagesCount === 'number' ? `${imagesCount} files selected` : 'Folder selected') : 'Select images folder'}</span>
@@ -198,11 +198,11 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
 
           {/* Videos folder */}
           <div>
-            <label className="block text-sm font-medium text-neutral-300 mb-2">Videos Folder (optional)</label>
-            <p className="text-xs text-neutral-500 mb-2">Contains videos named the same way: 1.mp4, 01.mp4, 001.mp4</p>
+            <label className="block text-sm font-medium text-ink-200 mb-2">Videos Folder (optional)</label>
+            <p className="text-xs text-ink-400 mb-2">Contains videos named the same way: 1.mp4, 01.mp4, 001.mp4</p>
             <button
               onClick={handlePickVideos}
-              className="w-full flex items-center gap-3 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 rounded-lg px-4 py-3 text-white transition-colors"
+              className="w-full flex items-center gap-3 bg-ink-750 hover:bg-ink-600 border border-ink-500 rounded-lg px-4 py-3 text-white transition-colors"
             >
               <Film size={20} className="text-purple-400" />
               <span>{videosResult ? (typeof videosCount === 'number' ? `${videosCount} files selected` : 'Folder selected') : 'Select videos folder'}</span>
@@ -216,14 +216,14 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-neutral-700">
-          <button onClick={onClose} className="px-4 py-2 text-neutral-400 hover:text-white transition-colors">
+        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-ink-600">
+          <button onClick={onClose} className="px-4 py-2 text-ink-300 hover:text-white transition-colors">
             Cancel
           </button>
           <button
             onClick={handleCreate}
             disabled={creating || !name.trim() || audioFiles.length === 0}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:bg-neutral-700 disabled:text-neutral-500 text-white rounded-lg px-5 py-2.5 font-medium transition-colors"
+            className="flex items-center gap-2 bg-accent hover:bg-accent-hover disabled:bg-ink-600 disabled:text-ink-400 text-white rounded-lg px-5 py-2.5 font-medium transition-colors"
           >
             <Plus size={18} />
             {creating ? 'Creating...' : 'Create Project'}

@@ -1,148 +1,164 @@
-import { useState, useEffect } from 'react';
-import { Plus, Trash2, Film, Clock, AlertTriangle, HardDrive, FolderOpen } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Wand2, FolderInput, LayoutTemplate, FolderOpen, Trash2, Clock, AlertTriangle, HardDrive, Search, Film, Languages, BookMarked, Settings as SettingsIcon } from 'lucide-react';
 import { useStore } from '../store';
 import { NewProjectModal } from './NewProjectModal';
-
-function formatDuration(seconds: number): string {
-  if (!seconds) return '0:00';
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-}
+import { AutoEditWizard } from './AutoEditWizard';
+import { TemplateGrid } from './nle/TemplateTab';
+import { Btn, IconBtn, Modal, Select, Toggle, useT, fmtTime } from './ui';
+import { formatBytes } from '../lib/render';
 
 export function HomeScreen() {
-  const { projects, openProject, removeProject, storageInfo, loading } = useStore();
+  const store = useStore();
+  const t = useT();
+  const { projects, openProject, removeProject, storageInfo, loading } = store;
   const [showNew, setShowNew] = useState(false);
+  const [wizard, setWizard] = useState<{ recipe?: string } | null>(null);
+  const [gallery, setGallery] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const lang = store.settings?.uiLang || 'en';
+  const recipes = store.settings?.recipes || [];
+  const filtered = projects.filter((p) => !q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()));
+
+  const Card = ({ icon, title, desc, onClick, primary }: { icon: React.ReactNode; title: string; desc: string; onClick: () => void; primary?: boolean }) => (
+    <button onClick={onClick}
+      className={`group text-left rounded-xl border p-5 h-40 flex flex-col justify-between transition-colors ${primary ? 'bg-accent border-accent hover:bg-accent-hover' : 'bg-ink-850 border-ink-700 hover:border-ink-500 hover:bg-ink-800'}`}>
+      <span className={`w-10 h-10 rounded-lg flex items-center justify-center ${primary ? 'bg-white/15 text-white' : 'bg-ink-700 text-accent'}`}>{icon}</span>
+      <span>
+        <span className="block text-base font-semibold text-white">{title}</span>
+        <span className={`block text-xs mt-1 ${primary ? 'text-white/80' : 'text-ink-300'}`}>{desc}</span>
+      </span>
+    </button>
+  );
 
   return (
-    <div className="min-h-screen bg-neutral-950 text-white">
-      <div className="max-w-6xl mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-8">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center">
-              <Film size={22} className="text-white" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold">CapCut Auto-Editor <span className="align-middle text-xs font-normal text-neutral-500 border border-neutral-700 rounded px-1.5 py-0.5">v{__APP_VERSION__}</span></h1>
-              <p className="text-sm text-neutral-400">Match media to script segments, export to CapCut</p>
-            </div>
-          </div>
-          <button
-            onClick={() => setShowNew(true)}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg px-4 py-2.5 font-medium transition-colors"
-          >
-            <Plus size={18} />
-            New Project
-          </button>
-        </div>
+    <div className="min-h-screen bg-ink-900 text-ink-100">
+      <header className="h-14 border-b border-ink-700 bg-ink-850 flex items-center px-6 gap-3">
+        <div className="w-8 h-8 rounded-lg bg-accent flex items-center justify-center"><Film size={17} className="text-white" /></div>
+        <span className="font-semibold text-white">AutoCapcut</span>
+        <span className="text-2xs text-ink-400 border border-ink-600 rounded px-1.5 py-0.5">v{__APP_VERSION__}</span>
+        <div className="flex-1" />
+        <span className="hidden sm:flex items-center gap-1.5 text-2xs text-ink-400"><HardDrive size={12} /> {formatBytes(storageInfo.usage)} used</span>
+        <IconBtn title={lang === 'ur' ? 'English labels' : 'اردو لیبل'} onClick={() => store.saveSettings({ ...(store.settings || { draftsRootPath: '', username: '' }), uiLang: lang === 'ur' ? 'en' : 'ur' })}><Languages size={16} /></IconBtn>
+        <IconBtn title={t('Settings')} onClick={() => setSettingsOpen(true)}><SettingsIcon size={16} /></IconBtn>
+      </header>
 
-        {/* Storage info */}
-        <div className="flex items-center gap-2 text-sm text-neutral-400 mb-6">
-          <HardDrive size={16} />
-          <span>Browser storage: {formatBytes(storageInfo.usage)} used</span>
-          {storageInfo.quota > 0 && (
-            <span className="text-neutral-600">/ {formatBytes(storageInfo.quota)}</span>
-          )}
-        </div>
+      <div className="max-w-6xl mx-auto px-6 py-8 space-y-8">
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <Card primary icon={<Wand2 size={20} />} title={t('Create from Audio (Auto)')} desc="One-Click Auto Edit: drop your voiceover, get a finished edit." onClick={() => setWizard({})} />
+          <Card icon={<FolderInput size={20} />} title={t('Create from My Media')} desc="Script + numbered images/videos, matched to your audio." onClick={() => setShowNew(true)} />
+          <Card icon={<LayoutTemplate size={20} />} title={t('Templates Gallery')} desc="18 documentary templates — hover to preview." onClick={() => setGallery(true)} />
+          <Card icon={<FolderOpen size={20} />} title={t('My Projects')} desc={`${projects.length} project${projects.length === 1 ? '' : 's'} on this PC.`} onClick={() => listRef.current?.scrollIntoView({ behavior: 'smooth' })} />
+        </section>
 
-        {/* Project list */}
-        {loading ? (
-          <div className="text-center py-20 text-neutral-500">Loading projects...</div>
-        ) : projects.length === 0 ? (
-          <div className="text-center py-20">
-            <div className="inline-flex w-16 h-16 rounded-2xl bg-neutral-800 items-center justify-center mb-4">
-              <FolderOpen size={28} className="text-neutral-500" />
+        {recipes.length > 0 && (
+          <section>
+            <h2 className="nle-label mb-2 flex items-center gap-1.5"><BookMarked size={12} /> {t('Recipes')} · one click</h2>
+            <div className="flex flex-wrap gap-2">
+              {recipes.map((r) => (
+                <button key={r.id} onClick={() => setWizard({ recipe: r.id })} className="text-xs rounded-full border border-ink-600 hover:border-accent hover:text-white text-ink-200 px-3 py-1.5 bg-ink-850">
+                  {r.name}
+                </button>
+              ))}
             </div>
-            <h2 className="text-lg font-medium text-neutral-300 mb-2">No projects yet</h2>
-            <p className="text-sm text-neutral-500 mb-6">Create a new project to get started</p>
-            <button
-              onClick={() => setShowNew(true)}
-              className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg px-5 py-2.5 font-medium transition-colors"
-            >
-              <Plus size={18} />
-              New Project
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {projects.map((p) => (
-              <div
-                key={p.id}
-                onClick={() => openProject(p.id)}
-                className="group bg-neutral-900 border border-neutral-800 hover:border-neutral-600 rounded-xl p-5 cursor-pointer transition-all hover:shadow-lg"
-              >
-                <div className="flex items-start justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="w-9 h-9 rounded-lg bg-neutral-800 flex items-center justify-center">
-                      <Film size={16} className="text-blue-400" />
-                    </div>
-                    <h3 className="font-medium text-white truncate max-w-[160px]">{p.name}</h3>
-                  </div>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); setDeleteId(p.id); }}
-                    className="text-neutral-500 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-                <div className="flex items-center gap-4 text-xs text-neutral-400">
-                  <span className="flex items-center gap-1">
-                    <Clock size={12} />
-                    {formatDuration(p.audioDuration)}
-                  </span>
-                  <span>{p.segments.length} segments</span>
-                  <span>{p.clips.length} clips</span>
-                </div>
-                {p.segments.some(s => !s.hasMedia) && (
-                  <div className="flex items-center gap-1 mt-2 text-xs text-yellow-500">
-                    <AlertTriangle size={12} />
-                    Missing media
-                  </div>
-                )}
-                <div className="text-xs text-neutral-600 mt-2">
-                  {new Date(p.updatedAt).toLocaleDateString()}
-                </div>
-              </div>
-            ))}
-          </div>
+          </section>
         )}
+
+        <section ref={listRef}>
+          <div className="flex items-center justify-between mb-3 gap-3">
+            <h2 className="text-sm font-semibold text-white">{t('Recent')}</h2>
+            <div className="relative w-64">
+              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
+              <input className="nle-input pl-8" placeholder={`${t('Search')} projects`} value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
+          </div>
+          {loading ? <p className="text-sm text-ink-400 py-10 text-center">Loading…</p>
+            : filtered.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-ink-600 py-14 text-center">
+                <p className="text-sm text-ink-300">{projects.length ? 'No matching projects.' : 'No projects yet — start with “Create from Audio (Auto)”.'}</p>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-ink-700 overflow-hidden divide-y divide-ink-700">
+                {filtered.map((p) => (
+                  <div key={p.id} onClick={() => openProject(p.id)} className="group flex items-center gap-4 px-4 py-3 bg-ink-850 hover:bg-ink-800 cursor-pointer">
+                    <div className="w-9 h-9 rounded-md bg-ink-700 flex items-center justify-center shrink-0">{p.autoMedia ? <Wand2 size={15} className="text-accent" /> : <Film size={15} className="text-ink-300" />}</div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium text-white truncate">{p.name}</div>
+                      <div className="flex items-center gap-3 text-2xs text-ink-400 mt-0.5">
+                        <span className="flex items-center gap-1"><Clock size={10} /> {fmtTime(p.audioDuration)}</span>
+                        <span>{p.segments.length} segments</span>
+                        <span>{p.clips.length} clips</span>
+                        {p.segments.some((s) => !s.hasMedia) && p.processed && <span className="flex items-center gap-1 text-amber-400"><AlertTriangle size={10} /> missing media</span>}
+                        {!p.processed && <span className="text-ink-300">not processed</span>}
+                      </div>
+                    </div>
+                    <span className="text-2xs text-ink-400 hidden sm:block">{new Date(p.updatedAt).toLocaleDateString()}</span>
+                    <IconBtn title={t('Delete')} onClick={() => setDeleteId(p.id)} className="opacity-0 group-hover:opacity-100"><Trash2 size={14} /></IconBtn>
+                  </div>
+                ))}
+              </div>
+            )}
+        </section>
       </div>
 
-      {/* Delete confirmation */}
       {deleteId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm" onClick={() => setDeleteId(null)}>
-          <div className="bg-neutral-900 border border-neutral-700 rounded-2xl p-6 max-w-sm mx-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-full bg-red-950 flex items-center justify-center">
-                <Trash2 size={18} className="text-red-400" />
-              </div>
-              <h3 className="text-lg font-semibold">Delete project?</h3>
-            </div>
-            <p className="text-sm text-neutral-400 mb-5">This will permanently delete the project and all its stored media from your browser. This cannot be undone.</p>
-            <div className="flex justify-end gap-3">
-              <button onClick={() => setDeleteId(null)} className="px-4 py-2 text-neutral-400 hover:text-white transition-colors">Cancel</button>
-              <button
-                onClick={() => { removeProject(deleteId); setDeleteId(null); }}
-                className="bg-red-600 hover:bg-red-500 text-white rounded-lg px-4 py-2 font-medium transition-colors"
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
+        <Modal title="Delete project?" onClose={() => setDeleteId(null)}
+          footer={<><Btn onClick={() => setDeleteId(null)}>{t('Cancel')}</Btn><Btn variant="danger" onClick={() => { removeProject(deleteId); setDeleteId(null); }}>{t('Delete')}</Btn></>}>
+          <p className="p-5 text-sm text-ink-300">This permanently deletes the project and the media stored for it in the app. Your original files on disk are not touched.</p>
+        </Modal>
       )}
-
+      {gallery && (
+        <Modal title="Templates Gallery" onClose={() => setGallery(false)} wide>
+          <div className="p-5">
+            <p className="text-xs text-ink-400 mb-3">Hover a template to play it. Open a project → Template tab to add one at the playhead and edit its text, duration, easing and speed.</p>
+            <div className="[&>div]:grid-cols-2 sm:[&>div]:grid-cols-3 lg:[&>div]:grid-cols-4"><TemplateGrid onPick={() => {}} /></div>
+          </div>
+        </Modal>
+      )}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       {showNew && <NewProjectModal onClose={() => setShowNew(false)} />}
+      {wizard && <AutoEditWizard initialRecipe={wizard.recipe} onClose={() => setWizard(null)} />}
     </div>
+  );
+}
+
+function SettingsModal({ onClose }: { onClose: () => void }) {
+  const store = useStore();
+  const s = store.settings || { draftsRootPath: '', username: '' };
+  const [mode, setMode] = useState<'online' | 'offline'>(s.transcriptionMode || 'offline');
+  const [key, setKey] = useState(s.groqApiKey || '');
+  const [offset, setOffset] = useState(String(s.imageOffsetSec ?? 0));
+  const [pexels, setPexels] = useState(s.pexelsKey || '');
+  const [pixabay, setPixabay] = useState(s.pixabayKey || '');
+  const [cards, setCards] = useState(!!s.textCardFallback);
+  const save = async () => {
+    await store.saveSettings({ ...s, transcriptionMode: mode, groqApiKey: key.trim(), imageOffsetSec: parseFloat(offset) || 0, pexelsKey: pexels.trim(), pixabayKey: pixabay.trim(), textCardFallback: cards });
+    onClose();
+  };
+  return (
+    <Modal title="Settings" onClose={onClose} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" onClick={save}>Save</Btn></>}>
+      <div className="p-5 space-y-4">
+        <Select label="Transcription" value={mode} onChange={setMode}
+          options={[{ value: 'offline', label: 'Offline (on this PC, free)' }, { value: 'online', label: 'Online (Groq Whisper, fast — needs free key)' }]} />
+        {mode === 'online' && (
+          <label className="block"><span className="block text-xs text-ink-200 mb-1">Groq API key (stored only on this PC)</span>
+            <input className="nle-input font-mono" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="gsk_…" /></label>
+        )}
+        <label className="block"><span className="block text-xs text-ink-200 mb-1">Image timing offset (seconds earlier)</span>
+          <input className="nle-input" type="number" step="0.1" value={offset} onChange={(e) => setOffset(e.target.value)} /></label>
+        <div className="border-t border-ink-700 pt-4 space-y-3">
+          <span className="nle-label">Free stock images (audio-only mode)</span>
+          <label className="block"><span className="block text-xs text-ink-200 mb-1">Pexels API key — free at pexels.com/api</span>
+            <input className="nle-input font-mono" type="password" value={pexels} onChange={(e) => setPexels(e.target.value)} placeholder="optional" /></label>
+          <label className="block"><span className="block text-xs text-ink-200 mb-1">Pixabay API key — free at pixabay.com/api/docs</span>
+            <input className="nle-input font-mono" type="password" value={pixabay} onChange={(e) => setPixabay(e.target.value)} placeholder="optional" /></label>
+          <p className="text-2xs text-ink-400">Wikimedia Commons and Openverse work without a key. Keys are stored only on this PC.</p>
+          <Toggle checked={cards} onChange={setCards} label="Text card when nothing is found" hint="Off = leave the segment empty (the previous image extends over it)" />
+        </div>
+        <p className="text-2xs text-ink-400">Export folder, recipes and caption presets are remembered automatically.</p>
+      </div>
+    </Modal>
   );
 }

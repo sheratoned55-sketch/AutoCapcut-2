@@ -1,10 +1,10 @@
 import { StoreProvider, useStore } from './store';
 import { HomeScreen } from './components/HomeScreen';
-import { EditorScreen } from './components/EditorScreen';
+import { EditorShell } from './components/nle/EditorShell';
 
 function AppInner() {
   const { currentProject } = useStore();
-  return currentProject ? <EditorScreen /> : <HomeScreen />;
+  return currentProject ? <EditorShell key={currentProject.id} /> : <HomeScreen />;
 }
 
 export default function App() {

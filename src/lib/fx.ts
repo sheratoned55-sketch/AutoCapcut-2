@@ -1,0 +1,241 @@
+// Colour grading, film grain, vignette, auto Ken Burns and keyword punch-ins.
+// Everything here is a pure function of (time, clip) so the live preview and
+// the MP4 export produce identical frames.
+import { GradePresetId, GradeSettings, AutoAnimationSettings } from '../types';
+import { FrameTransform, IDENTITY } from './animations';
+import { rng } from './text';
+
+type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+export interface GradeDef {
+  id: GradePresetId;
+  name: string;
+  /** css filter applied while drawing the image */
+  filter: (k: number) => string;
+  /** colour washes composited on top */
+  tints: { color: string; op: GlobalCompositeOperation; alpha: number }[];
+  /** swatch for the UI */
+  swatch: string;
+}
+
+const f = (k: number, parts: Record<string, number>) =>
+  Object.entries(parts)
+    .map(([name, v]) => {
+      const neutral = name === 'sepia' || name === 'grayscale' || name === 'hue-rotate' ? 0 : 1;
+      const val = neutral + (v - neutral) * k;
+      return name === 'hue-rotate' ? `${name}(${val}deg)` : `${name}(${val.toFixed(3)})`;
+    })
+    .join(' ');
+
+export const GRADES: GradeDef[] = [
+  { id: 'none', name: 'None', filter: () => 'none', tints: [], swatch: '#3a3d45' },
+  {
+    id: 'teal-orange', name: 'Teal & Orange', swatch: '#2a8a8f',
+    filter: (k) => f(k, { contrast: 1.12, saturate: 1.18 }),
+    tints: [{ color: '#0f6f7c', op: 'soft-light', alpha: 0.35 }, { color: '#ff8a3d', op: 'soft-light', alpha: 0.18 }],
+  },
+  {
+    id: 'vintage-film', name: 'Vintage Film', swatch: '#b08a5a',
+    filter: (k) => f(k, { sepia: 0.35, contrast: 0.92, saturate: 0.8, brightness: 1.03 }),
+    tints: [{ color: '#f3d9a4', op: 'multiply', alpha: 0.18 }, { color: '#2b1d10', op: 'lighten', alpha: 0.12 }],
+  },
+  {
+    id: 'dark-moody', name: 'Dark Moody', swatch: '#283040',
+    filter: (k) => f(k, { brightness: 0.82, contrast: 1.18, saturate: 0.72 }),
+    tints: [{ color: '#1c2a44', op: 'soft-light', alpha: 0.45 }],
+  },
+  {
+    id: 'golden-hour', name: 'Golden Hour', swatch: '#d99a3c',
+    filter: (k) => f(k, { brightness: 1.05, saturate: 1.15, contrast: 1.04 }),
+    tints: [{ color: '#ffb347', op: 'soft-light', alpha: 0.35 }],
+  },
+  {
+    id: 'bw-archive', name: 'B&W Archive', swatch: '#8c8c8c',
+    filter: (k) => f(k, { grayscale: 1, contrast: 1.25, brightness: 0.95 }),
+    tints: [],
+  },
+  {
+    id: 'sepia-1900', name: '1900s Sepia', swatch: '#8a6a43',
+    filter: (k) => f(k, { grayscale: 1, sepia: 0.75, contrast: 1.1, brightness: 0.95 }),
+    tints: [{ color: '#e8cfa0', op: 'multiply', alpha: 0.2 }],
+  },
+  {
+    id: 'cold-archive', name: 'Cold Archive', swatch: '#5d7486',
+    filter: (k) => f(k, { saturate: 0.45, contrast: 1.12, brightness: 0.96 }),
+    tints: [{ color: '#4f6f8f', op: 'soft-light', alpha: 0.4 }],
+  },
+  {
+    id: 'faded-70s', name: 'Faded 70s', swatch: '#c5946a',
+    filter: (k) => f(k, { contrast: 0.85, saturate: 0.9, brightness: 1.06, sepia: 0.15 }),
+    tints: [{ color: '#ffd1a1', op: 'soft-light', alpha: 0.3 }, { color: '#26304a', op: 'lighten', alpha: 0.15 }],
+  },
+];
+
+const GRADE_BY_ID = new Map(GRADES.map((g) => [g.id, g]));
+export const gradeDef = (id: GradePresetId | undefined) => GRADE_BY_ID.get(id || 'none') || GRADES[0];
+
+export const DEFAULT_GRADE: GradeSettings = {
+  preset: 'none', adaptive: true, grain: false, grainStrength: 0.35, vignette: false, vignetteStrength: 0.45, intensity: 1,
+};
+
+export const DEFAULT_AUTO_ANIM: AutoAnimationSettings = {
+  enabled: false, kenBurns: true, kenBurnsAmount: 0.1, punchIn: true, transition: 'auto', transitionDuration: 0.5, style: 'documentary',
+};
+
+// ─── Brightness-adaptive exposure ─────────────────────────────────
+
+const lumCache = new WeakMap<object, number>();
+let probe: OffscreenCanvas | HTMLCanvasElement | null = null;
+
+/** Mean luminance (0–1) of a drawable, measured once at 24×24 and cached. */
+export function meanLuminance(src: CanvasImageSource): number {
+  const key = src as unknown as object;
+  const hit = lumCache.get(key);
+  if (hit !== undefined) return hit;
+  if (typeof HTMLVideoElement !== 'undefined' && src instanceof HTMLVideoElement) return 0.45; // don't cache moving frames
+  try {
+    if (!probe) probe = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(24, 24) : Object.assign(document.createElement('canvas'), { width: 24, height: 24 });
+    const c = (probe as any).getContext('2d', { willReadFrequently: true }) as Ctx2D;
+    c.clearRect(0, 0, 24, 24);
+    c.drawImage(src, 0, 0, 24, 24);
+    const d = c.getImageData(0, 0, 24, 24).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    const lum = sum / (d.length / 4) / 255;
+    lumCache.set(key, lum);
+    return lum;
+  } catch {
+    return 0.45;
+  }
+}
+
+/** Full css filter string for drawing a clip with the given grade. */
+export function gradeFilter(g: GradeSettings, preset: GradePresetId, lum: number | null): string {
+  const def = gradeDef(preset);
+  const parts: string[] = [];
+  const base = def.filter(g.intensity ?? 1);
+  if (base !== 'none') parts.push(base);
+  if (g.adaptive && lum !== null) {
+    // gently pull very dark / very bright images toward a mid exposure
+    const b = Math.max(0.85, Math.min(1.22, 1 + (0.45 - lum) * 0.7));
+    if (Math.abs(b - 1) > 0.01) parts.push(`brightness(${b.toFixed(3)})`);
+  }
+  return parts.length ? parts.join(' ') : 'none';
+}
+
+export function drawGradeTints(ctx: Ctx2D, preset: GradePresetId, intensity: number, W: number, H: number): void {
+  const def = gradeDef(preset);
+  if (!def.tints.length) return;
+  ctx.save();
+  for (const t of def.tints) {
+    ctx.globalCompositeOperation = t.op;
+    ctx.globalAlpha = t.alpha * intensity;
+    ctx.fillStyle = t.color;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.restore();
+}
+
+// ─── Grain & vignette ────────────────────────────────────────────
+
+const GRAIN_TILES: (OffscreenCanvas | HTMLCanvasElement)[] = [];
+function grainTile(i: number) {
+  if (GRAIN_TILES.length === 0) {
+    for (let n = 0; n < 4; n++) {
+      const S = 160;
+      const c: any = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(S, S) : Object.assign(document.createElement('canvas'), { width: S, height: S });
+      const g = c.getContext('2d') as Ctx2D;
+      const img = g.createImageData(S, S);
+      const r = rng(1234 + n * 77);
+      for (let p = 0; p < img.data.length; p += 4) {
+        const v = 128 + (r() - 0.5) * 255;
+        img.data[p] = img.data[p + 1] = img.data[p + 2] = v;
+        img.data[p + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      GRAIN_TILES.push(c);
+    }
+  }
+  return GRAIN_TILES[i % GRAIN_TILES.length];
+}
+
+/** Film grain: a noise tile composited with 'overlay', varied per frame (deterministic). */
+export function drawGrain(ctx: Ctx2D, time: number, strength: number, W: number, H: number): void {
+  const frame = Math.floor(time * 24);
+  const tile = grainTile(frame);
+  const r = rng(frame * 31 + 7);
+  const ox = Math.floor(r() * 160), oy = Math.floor(r() * 160);
+  ctx.save();
+  ctx.globalCompositeOperation = 'overlay';
+  ctx.globalAlpha = Math.max(0, Math.min(1, strength)) * 0.32;
+  const scale = Math.max(1, Math.round(Math.min(W, H) / 540));
+  for (let y = -oy; y < H; y += 160 * scale) {
+    for (let x = -ox; x < W; x += 160 * scale) ctx.drawImage(tile as any, x, y, 160 * scale, 160 * scale);
+  }
+  ctx.restore();
+}
+
+const vigCache = new Map<string, CanvasGradient>();
+export function drawVignette(ctx: Ctx2D, strength: number, W: number, H: number): void {
+  const key = `${W}x${H}`;
+  let g = vigCache.get(key);
+  if (!g) {
+    g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.hypot(W, H) / 2);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,1)');
+    if (vigCache.size > 8) vigCache.clear();
+    vigCache.set(key, g);
+  }
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, strength)) * 0.85;
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+// ─── Auto Ken Burns ──────────────────────────────────────────────
+
+export const KB_MOVES = ['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'pan-up', 'zoom-in-right'] as const;
+
+/** One move per clip index, never the same move twice in a row. */
+export function kenBurnsPlan(count: number, seed = 7): number[] {
+  const out: number[] = [];
+  const r = rng(seed);
+  for (let i = 0; i < count; i++) {
+    let m = Math.floor(r() * KB_MOVES.length);
+    if (i > 0 && m === out[i - 1]) m = (m + 1 + Math.floor(r() * (KB_MOVES.length - 1))) % KB_MOVES.length;
+    out.push(m);
+  }
+  return out;
+}
+
+const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+
+export function kenBurnsTransform(move: number, localT: number, dur: number, amount: number): FrameTransform {
+  const p = easeInOut(Math.max(0, Math.min(1, dur > 0 ? localT / dur : 0)));
+  const a = amount;
+  const base = 1 + a; // stay zoomed enough that pans never show edges
+  switch (KB_MOVES[move % KB_MOVES.length]) {
+    case 'zoom-in': return { ...IDENTITY, scale: 1 + a * p };
+    case 'zoom-out': return { ...IDENTITY, scale: 1 + a * (1 - p) };
+    case 'pan-left': return { ...IDENTITY, scale: base, translateX: (a / 2) * (1 - 2 * p) * 0.9 };
+    case 'pan-right': return { ...IDENTITY, scale: base, translateX: -(a / 2) * (1 - 2 * p) * 0.9 };
+    case 'pan-up': return { ...IDENTITY, scale: base, translateY: (a / 2) * (1 - 2 * p) * 0.9 };
+    default: return { ...IDENTITY, scale: 1 + a * p, translateX: -(a / 3) * p };
+  }
+}
+
+/** Keyword punch-in: quick 6% push that settles over ~0.6s. */
+export function punchScale(time: number, punchTimes: number[]): number {
+  // binary search last punch <= time
+  let lo = 0, hi = punchTimes.length - 1, idx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (punchTimes[mid] <= time) { idx = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  if (idx < 0) return 1;
+  const dt = time - punchTimes[idx];
+  if (dt > 0.7) return 1;
+  if (dt < 0.12) return 1 + 0.06 * (dt / 0.12);
+  return 1 + 0.06 * (1 - easeInOut((dt - 0.12) / 0.58));
+}

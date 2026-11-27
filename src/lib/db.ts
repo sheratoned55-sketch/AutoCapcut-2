@@ -117,6 +117,7 @@ function collectBlobIds(project: any): string[] {
   if (project.clips) {
     project.clips.forEach((c: any) => c.media?.blobId && ids.push(c.media.blobId));
   }
+  if (project.audioMix?.musicBlobId) ids.push(project.audioMix.musicBlobId);
   return ids;
 }
 

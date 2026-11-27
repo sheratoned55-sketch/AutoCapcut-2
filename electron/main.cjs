@@ -47,6 +47,29 @@ ipcMain.handle('pick-export-dir', async () => {
 });
 ipcMain.handle('reveal-path', (_e, p) => { if (p) shell.showItemInFolder(p); });
 
+// ─── Free stock media (Pexels / Pixabay / Wikimedia Commons / Openverse) ───
+// Fetched here in the main process: no browser CORS limits. Only these hosts
+// are allowed, so the renderer can't use this as a general proxy.
+const STOCK_HOSTS = /(^|\.)(pexels\.com|pixabay\.com|wikimedia\.org|openverse\.org|staticflickr\.com|flickr\.com|wikipedia\.org|rawpixel\.com|smithsonianmag\.com|si\.edu|nypl\.org|europeana\.eu|stocksnap\.io|metmuseum\.org|clevelandart\.org|brooklynmuseum\.org)$/i;
+ipcMain.handle('net-fetch', async (_e, { url, headers, as }) => {
+  let u;
+  try { u = new URL(url); } catch { return { ok: false, status: 0 }; }
+  if (u.protocol !== 'https:' || !STOCK_HOSTS.test(u.hostname)) return { ok: false, status: 403 };
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': 'AutoCapcut/2.0 (desktop video editor)', ...(headers || {}) }, redirect: 'follow' });
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok) return { ok: false, status: res.status };
+    if (as === 'buffer') {
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > 40 * 1024 * 1024) return { ok: false, status: 413 };
+      return { ok: true, status: res.status, contentType, data: new Uint8Array(buf) };
+    }
+    return { ok: true, status: res.status, contentType, data: await res.json() };
+  } catch (err) {
+    return { ok: false, status: 0, error: String(err && err.message || err) };
+  }
+});
+
 // ─── Streaming export to disk (memory-safe for long videos) ──────
 let exportFd = null;
 let exportSavePath = null;

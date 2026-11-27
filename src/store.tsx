@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, ReactNode, useCallback } from 'react';
-import { Project, Segment, MediaItem, Clip, TranscriptWord, PipelineStep, FolderRefs, AudioPart, ProjectMode, CapCutTemplate, AppSettings, ClipAnim, ClipAnimationConfig, ClipTransition, AnimCategory, VideoExportSettings } from './types';
+import { Project, Segment, MediaItem, Clip, TranscriptWord, PipelineStep, FolderRefs, AudioPart, ProjectMode, CapCutTemplate, AppSettings, ClipAnim, ClipAnimationConfig, ClipTransition, AnimCategory, VideoExportSettings, AspectRatio, Recipe, CaptionStyleDef, GeneratedVisual } from './types';
 import { saveProject, getAllProjects, deleteProject, getHandle, getBlob, saveBlob, saveHandle, getStorageEstimate, saveTemplate, getAllTemplates, deleteTemplate, getSetting, setSetting } from './lib/db';
 import { genId, isAudioFile, isImageFile, isVideoFile, verifyPermission, readFileFromHandle, pickFolder, requestReadPermissions } from './lib/fs';
 import { decodeAndConcatAudio, detectSilences, snapToSilence, transcribeAudio, alignAllSegments, loadWhisperModel, decodeAudioParts, buildPartOffsets, transcribeAudioParts } from './lib/audio';
@@ -9,6 +9,10 @@ import { parseMediaName, naturalSort, buildTimeline } from './lib/matching';
 import { exportCapCutDraft, exportSrtCsv, importTemplateFromFolder, simulateExportWithMockTemplate, ValidationReport } from './lib/export';
 import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal } from './lib/render';
 import { catalogFor } from './lib/animations';
+import { composeProject, buildRenderCtx } from './lib/compose';
+import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUDIO_MIX } from './lib/audiomix';
+import { segmentsFromTranscript, generateVisualBlob, pickDesign, keywordsFor, VISUAL_DESIGNS, VisualDesignId } from './lib/visuals';
+import { searchStock, downloadStock, toMediaSource, queriesFor, StockResult } from './lib/stock';
 
 export interface VideoExportState {
   active: boolean;
@@ -16,6 +20,14 @@ export interface VideoExportState {
   message: string;
   error?: string;
   done?: boolean;
+}
+
+export interface AutoJobState {
+  stage: 'transcribe' | 'visuals' | 'timeline' | 'style' | 'done' | 'error' | 'cancelled';
+  message: string;
+  progress: number;
+  segments: { index: number; status: 'pending' | 'searching' | 'downloaded' | 'not-found' | 'making' | 'done' | 'own'; keywords: string[]; provider?: string }[];
+  error?: string;
 }
 
 interface LogEntry {
@@ -81,9 +93,39 @@ interface StoreContextValue {
   saveSettings: (settings: AppSettings) => Promise<void>;
   addLog: (message: string, level?: 'info' | 'warn' | 'error') => void;
   clearLogs: () => void;
+  // ─── v2 ───
+  undo: () => void;
+  redo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  saveState: 'saved' | 'saving';
+  startMultiExport: (settings: VideoExportSettings, ratios: AspectRatio[]) => Promise<void>;
+  setMusic: (file: File | null) => Promise<void>;
+  detectSilence: (thresholdDb: number, minGap: number) => Promise<number>;
+  clearSilence: () => Promise<void>;
+  saveRecipe: (name: string) => Promise<void>;
+  applyRecipe: (id: string) => Promise<void>;
+  deleteRecipe: (id: string) => Promise<void>;
+  saveCaptionPreset: (style: CaptionStyleDef) => Promise<void>;
+  deleteCaptionPreset: (id: string) => Promise<void>;
+  autoJob: AutoJobState | null;
+  pendingAutoBuild: boolean;
+  queueAutoBuild: () => void;
+  runAutoBuild: () => Promise<void>;
+  cancelAutoBuild: () => void;
+  dismissAutoJob: () => void;
+  regenerateVisual: (segIndex: number) => Promise<void>;
+  setSegmentOwnMedia: (segIndex: number, files: File[]) => Promise<void>;
+  removeSegmentMedia: (segIndex: number, mediaId: string) => Promise<void>;
+  fillMissingWithVisuals: () => Promise<void>;
+  refetchSegment: (segIndex: number, query?: string) => Promise<boolean>;
+  fillMissingWithStock: () => Promise<number>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
+
+/** Project fields that count as user edits (undo/redo). */
+const EDIT_KEYS = ['name', 'segments', 'clips', 'clipAnimations', 'transitions', 'videoExport', 'captions', 'templateInstances', 'grade', 'autoAnimation', 'audioMix', 'silence'];
 
 export function useStore() {
   const ctx = useContext(StoreContext);
@@ -129,6 +171,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [whisperModelProgress, setWhisperModelProgress] = useState(0);
   const [templates, setTemplates] = useState<CapCutTemplate[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const appSettingsRef = useRef<AppSettings | null>(null);
+  appSettingsRef.current = settings;
   const [videoExportState, setVideoExportState] = useState<VideoExportState | null>(null);
   const exportCancelRef = useRef<CancelSignal>({ cancelled: false });
   const nativeBridge = (typeof window !== 'undefined' ? (window as any).autocapcut : null) || null;
@@ -136,6 +180,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [videoExportFolder, setVideoExportFolder] = useState<string | null>(null);
   const [lastExportPath, setLastExportPath] = useState<string | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // v2: latest project (sync), undo/redo history, save status
+  const latestRef = useRef<Project | null>(null);
+  const historyRef = useRef<{ past: { snap: Partial<Project>; sig: string; at: number }[]; future: Partial<Project>[] }>({ past: [], future: [] });
+  const skipHistoryRef = useRef(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
+  const resetHistory = () => { historyRef.current = { past: [], future: [] }; setHistoryVersion((v) => v + 1); };
   // Lets the user bail out of a slow transcription and fall back to even timing.
   const cancelTranscribeRef = useRef(false);
   const skipTranscription = useCallback(() => { cancelTranscribeRef.current = true; }, []);
@@ -173,15 +224,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const persist = useCallback((project: Project) => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
+    setSaveState('saving');
     saveTimer.current = setTimeout(() => {
-      saveProject({ ...project, updatedAt: Date.now() });
+      saveProject({ ...project, updatedAt: Date.now() }).finally(() => setSaveState('saved'));
     }, 500);
   }, []);
 
   const updateProject = useCallback(async (updates: Partial<Project>) => {
+    // Record undo history for user edits (pipeline progress updates are skipped).
+    if (!('pipelineSteps' in updates) && !skipHistoryRef.current) {
+      const cur = latestRef.current;
+      const keys = Object.keys(updates).filter((k) => EDIT_KEYS.includes(k));
+      if (cur && keys.length) {
+        const snap: any = {};
+        keys.forEach((k) => { snap[k] = (cur as any)[k]; });
+        const h = historyRef.current;
+        const sig = keys.sort().join(',');
+        const now = Date.now();
+        const last = h.past[h.past.length - 1];
+        if (last && last.sig === sig && now - last.at < 700) last.at = now; // coalesce slider drags / typing
+        else { h.past.push({ snap, sig, at: now }); if (h.past.length > 100) h.past.shift(); }
+        h.future = [];
+        setHistoryVersion((v) => v + 1);
+      }
+    }
+    if (latestRef.current) latestRef.current = { ...latestRef.current, ...updates };
     setCurrentProject((prev) => {
       if (!prev) return prev;
       const next = { ...prev, ...updates, updatedAt: Date.now() };
+      latestRef.current = next;
       persist(next);
       return next;
     });
@@ -191,6 +262,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const project = blankProject(name, folders);
     await saveProject(project);
     setProjects((prev) => [project, ...prev]);
+    latestRef.current = project;
+    resetHistory();
     setCurrentProject(project);
     cacheProjectHandles(project);
     return project;
@@ -202,6 +275,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const all = await getAllProjects();
       const project = all.find((p) => p.id === id);
       if (project) {
+        latestRef.current = project;
+        resetHistory();
         setCurrentProject(project);
         addLog(`Opened project: ${project.name}`);
         cacheProjectHandles(project);
@@ -212,8 +287,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [addLog, cacheProjectHandles]);
 
   const closeProject = useCallback(() => {
+    // flush the pending save, then refresh the project list for Home
+    const cur = latestRef.current;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    latestRef.current = null;
+    resetHistory();
     setCurrentProject(null);
-  }, []);
+    (cur ? saveProject({ ...cur, updatedAt: Date.now() }) : Promise.resolve()).then(() => loadProjects());
+  }, [loadProjects]);
 
   const removeProject = useCallback(async (id: string) => {
     await deleteProject(id);
@@ -280,6 +361,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             if (!(await verifyPermission(handle))) continue;
             blobs.push(await handle.getFile());
           }
+        } else if (part.blobId) {
+          // dropped/picked audio stored as a blob in a native-mode project
+          const blob = await getBlob(part.blobId);
+          if (blob) blobs.push(blob);
         }
       }
     } else {
@@ -814,6 +899,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       }
       for (const [id, media] of allMedia) {
+        if (media.blobId) {
+          const b = await getBlob(media.blobId);
+          if (b) blobs.set(id, b);
+          continue;
+        }
         if (media.handlePath) {
           // find which folder
           const folderId = media.kind === 'video' ? project.folders.videosHandleId : project.folders.imagesHandleId;
@@ -1166,8 +1256,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       addLog(`Audio decode failed, exporting silent video: ${e.message}`, 'warn');
     }
 
+    // v2 compositor (auto motion, grade, templates, captions) + audio mix.
+    const comp = composeProject(project, appSettingsRef.current?.captionPresets || []);
+    const mix = { ...DEFAULT_AUDIO_MIX, ...(project.audioMix || {}), sfx: { ...DEFAULT_AUDIO_MIX.sfx, ...(project.audioMix?.sfx || {}) } };
+    mix.voiceVolume = settings.audioVolume ?? mix.voiceVolume ?? 1;
+    let music: AudioBuffer | null = null;
+    if (mix.musicBlobId && mix.musicVolume > 0) {
+      try {
+        const mb = await getBlob(mix.musicBlobId);
+        if (mb) { onProgress(0.12, 'Decoding music…'); music = await decodeToRate(mb, audioBuffer?.sampleRate || 48000); }
+      } catch (e: any) { addLog(`Music decode failed, exporting without music: ${e.message}`, 'warn'); }
+    }
+    const duckEnv = duckEnvelope(project.transcript || [], comp.remap, mix.duckStrength, mix.duck && !!music);
+    if (!comp.remap.identity) addLog(`Silence remover: ${(project.audioDuration - comp.remap.outDuration).toFixed(1)}s of pauses cut.`);
+
     try {
       const blob = await renderVideoToMp4({
+        renderCtxFactory: (getSource, W, H) => buildRenderCtx(project, comp, getSource, W, H),
+        remap: comp.remap,
+        mixerFactory: (audioBuffer || music) ? (sampleRate, channels) => new AudioMixer({
+          voice: audioBuffer, sampleRate, channels, mix, remap: comp.remap, music, duckEnv, sfx: comp.sfx,
+        }) : undefined,
         clips: project.clips,
         audioDuration: project.audioDuration,
         clipAnimations: project.clipAnimations || {},
@@ -1194,13 +1303,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     exportCancelRef.current.cancelled = true;
   }, []);
 
-  const startVideoExport = useCallback(async (settings: VideoExportSettings) => {
-    if (!currentProject) return;
-    if (videoExportState?.active) return; // already exporting
-    await updateProject({ videoExport: settings });
+  const exportOne = useCallback(async (settings: VideoExportSettings, job?: { index: number; total: number }): Promise<boolean> => {
+    if (!currentProject) return false;
     const safeName = currentProject.name.replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'video';
-    const filename = `${safeName}_${settings.resolution}_${settings.fps}fps.mp4`;
-    exportCancelRef.current = { cancelled: false };
+    const ratioTag = job ? `_${settings.aspectRatio.replace(':', 'x')}` : '';
+    const filename = `${safeName}_${settings.resolution}_${settings.fps}fps${ratioTag}.mp4`;
+    const prefix = job ? `(${job.index + 1}/${job.total}) ${settings.aspectRatio} — ` : '';
+    if (!job || job.index === 0) exportCancelRef.current = { cancelled: false };
 
     // Prefer streaming straight to disk (desktop app) — no giant Blob in RAM,
     // and a disk-full error surfaces cleanly. Falls back to a download.
@@ -1224,7 +1333,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       const blob = await exportVideo(
         settings,
-        (f, m) => setVideoExportState({ active: true, progress: f, message: m }),
+        (f, m) => setVideoExportState({ active: true, progress: f, message: prefix + m }),
         exportCancelRef.current,
         sink,
       );
@@ -1232,8 +1341,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (sink) {
         savePath = (await nativeBridge.exportStreamClose()) || savePath;
         if (savePath) setLastExportPath(savePath);
-        setVideoExportState({ active: false, progress: 1, message: `Saved to ${savePath || 'your export folder'}`, done: true });
-        setTimeout(() => setVideoExportState((s) => (s && s.done ? null : s)), 10000);
+        const more = job && job.index < job.total - 1;
+        setVideoExportState({ active: !!more, progress: 1, message: `${prefix}Saved to ${savePath || 'your export folder'}`, done: !more });
+        if (!more) setTimeout(() => setVideoExportState((s) => (s && s.done ? null : s)), 10000);
       } else if (blob) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -1244,8 +1354,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           setVideoExportState({ active: true, progress: 1, message: 'Saving to disk…' });
           setTimeout(() => URL.revokeObjectURL(url), 120000);
         } else {
-          URL.revokeObjectURL(url);
-          setVideoExportState({ active: false, progress: 1, message: 'Saved to your Downloads folder', done: true });
+          setTimeout(() => URL.revokeObjectURL(url), 60000); // let the browser finish reading it
+          const more = job && job.index < job.total - 1;
+          setVideoExportState({ active: !!more, progress: 1, message: `${prefix}Saved to your Downloads folder`, done: !more });
           setTimeout(() => setVideoExportState((s) => (s && s.done ? null : s)), 8000);
         }
       }
@@ -1258,8 +1369,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setVideoExportState({ active: false, progress: 0, message: '', error: diskFullMsg(e.message) });
         setTimeout(() => setVideoExportState((s) => (s && s.error ? null : s)), 12000);
       }
+      return false;
     }
-  }, [currentProject, videoExportState, updateProject, exportVideo, addLog, nativeBridge, nativeExport]);
+    return true;
+  }, [currentProject, exportVideo, addLog, nativeBridge, nativeExport]);
+
+  const startVideoExport = useCallback(async (settings: VideoExportSettings) => {
+    if (!currentProject || videoExportState?.active) return;
+    await updateProject({ videoExport: settings });
+    await exportOne(settings);
+  }, [currentProject, videoExportState, updateProject, exportOne]);
+
+  /** Auto-reframe batch: one job per aspect ratio, captions/templates re-laid out per frame size. */
+  const startMultiExport = useCallback(async (settings: VideoExportSettings, ratios: AspectRatio[]) => {
+    if (!currentProject || videoExportState?.active || ratios.length === 0) return;
+    await updateProject({ videoExport: settings });
+    if (ratios.length === 1) { await exportOne({ ...settings, aspectRatio: ratios[0] }); return; }
+    for (let i = 0; i < ratios.length; i++) {
+      const ok = await exportOne({ ...settings, aspectRatio: ratios[i] }, { index: i, total: ratios.length });
+      if (!ok || exportCancelRef.current.cancelled) break;
+    }
+  }, [currentProject, videoExportState, updateProject, exportOne]);
 
   const pickVideoExportFolder = useCallback(async () => {
     if (!nativeBridge?.pickExportDir) return;
@@ -1350,6 +1480,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // Auto-save detected drafts root to settings
       if (template.detectedDraftsRoot) {
         const newSettings: AppSettings = {
+          ...(settings || { draftsRootPath: '', username: '' }),
           draftsRootPath: template.detectedDraftsRoot,
           username: settings?.username || '',
         };
@@ -1389,6 +1520,347 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     loadTemplates();
     loadSettings();
   }, [loadProjects, loadTemplates, loadSettings]);
+
+
+  // ═══════════════ v2 actions ═══════════════
+
+  const applySnap = useCallback((snap: Partial<Project>) => {
+    skipHistoryRef.current = true;
+    updateProject(snap).finally(() => { skipHistoryRef.current = false; });
+  }, [updateProject]);
+
+  const undo = useCallback(() => {
+    const h = historyRef.current;
+    const cur = latestRef.current;
+    const e = h.past.pop();
+    if (!e || !cur) return;
+    const redoSnap: any = {};
+    Object.keys(e.snap).forEach((k) => { redoSnap[k] = (cur as any)[k]; });
+    h.future.push(redoSnap);
+    applySnap(e.snap);
+    setHistoryVersion((v) => v + 1);
+  }, [applySnap]);
+
+  const redo = useCallback(() => {
+    const h = historyRef.current;
+    const cur = latestRef.current;
+    const snap = h.future.pop();
+    if (!snap || !cur) return;
+    const undoSnap: any = {};
+    Object.keys(snap).forEach((k) => { undoSnap[k] = (cur as any)[k]; });
+    h.past.push({ snap: undoSnap, sig: Object.keys(snap).sort().join(','), at: 0 });
+    applySnap(snap);
+    setHistoryVersion((v) => v + 1);
+  }, [applySnap]);
+
+  const writeSettings = useCallback(async (patch: Partial<AppSettings>) => {
+    const next = { ...(appSettingsRef.current || { draftsRootPath: '', username: '' }), ...patch };
+    await setSetting('appSettings', next);
+    appSettingsRef.current = next;
+    setSettings(next);
+  }, []);
+
+  const setMusic = useCallback(async (file: File | null) => {
+    const cur = latestRef.current;
+    if (!cur) return;
+    const mix = { ...DEFAULT_AUDIO_MIX, ...(cur.audioMix || {}) };
+    if (!file) {
+      await updateProject({ audioMix: { ...mix, musicBlobId: undefined, musicName: undefined } });
+      return;
+    }
+    const id = 'music_' + genId();
+    await saveBlob(id, file);
+    await updateProject({ audioMix: { ...mix, musicBlobId: id, musicName: file.name } });
+    addLog(`Background music added: ${file.name}`);
+  }, [updateProject, addLog]);
+
+  const detectSilence = useCallback(async (thresholdDb: number, minGap: number): Promise<number> => {
+    const cur = latestRef.current;
+    if (!cur) return 0;
+    const blobs = await resolveAllAudioBlobs(cur);
+    if (!blobs.length) throw new Error('No audio found for this project.');
+    const { buffer } = await decodeAudioParts(blobs);
+    const cuts = computeSilenceCuts(buffer, thresholdDb, minGap);
+    await updateProject({ silence: { enabled: true, thresholdDb, minGap, cuts } });
+    const removed = cuts.reduce((s2, c) => s2 + (c.end - c.start), 0);
+    addLog(`Silence remover: ${cuts.length} pauses, ${removed.toFixed(1)}s will be cut (non-destructive — Undo or turn off any time).`);
+    return removed;
+  }, [resolveAllAudioBlobs, updateProject, addLog]);
+
+  const clearSilence = useCallback(async () => {
+    const cur = latestRef.current;
+    if (!cur) return;
+    await updateProject({ silence: { enabled: false, thresholdDb: cur.silence?.thresholdDb ?? -40, minGap: cur.silence?.minGap ?? 0.6, cuts: [] } });
+  }, [updateProject]);
+
+  const saveRecipe = useCallback(async (name: string) => {
+    const cur = latestRef.current;
+    if (!cur) return;
+    const r: Recipe = {
+      id: genId(), name: name.trim() || 'My recipe', createdAt: Date.now(),
+      captions: cur.captions ? { ...cur.captions, edits: undefined } : undefined,
+      grade: cur.grade ? { ...cur.grade, perClip: undefined } : undefined,
+      autoAnimation: cur.autoAnimation,
+      audioMix: cur.audioMix,
+      silence: cur.silence ? { enabled: cur.silence.enabled, thresholdDb: cur.silence.thresholdDb, minGap: cur.silence.minGap } : undefined,
+      videoExport: cur.videoExport,
+      templateStyle: cur.autoAnimation?.style,
+    };
+    await writeSettings({ recipes: [...(appSettingsRef.current?.recipes || []), r] });
+    addLog(`Saved recipe: ${r.name}`);
+  }, [writeSettings, addLog]);
+
+  const applyRecipe = useCallback(async (id: string) => {
+    const r = appSettingsRef.current?.recipes?.find((x) => x.id === id);
+    const cur = latestRef.current;
+    if (!r || !cur) return;
+    const up: Partial<Project> = {};
+    if (r.captions) up.captions = { ...r.captions, edits: cur.captions?.edits };
+    if (r.grade) up.grade = { ...r.grade, perClip: cur.grade?.perClip };
+    if (r.autoAnimation) up.autoAnimation = r.autoAnimation;
+    if (r.audioMix) up.audioMix = r.audioMix;
+    if (r.videoExport) up.videoExport = r.videoExport;
+    if (r.silence) up.silence = { ...r.silence, cuts: cur.silence?.cuts || [] };
+    await updateProject(up);
+    addLog(`Applied recipe: ${r.name}`);
+  }, [updateProject, addLog]);
+
+  const deleteRecipe = useCallback(async (id: string) => {
+    await writeSettings({ recipes: (appSettingsRef.current?.recipes || []).filter((x) => x.id !== id) });
+  }, [writeSettings]);
+
+  const saveCaptionPreset = useCallback(async (style: CaptionStyleDef) => {
+    const st = { ...style, id: style.id?.startsWith('user-') ? style.id : 'user-' + genId() };
+    const list = (appSettingsRef.current?.captionPresets || []).filter((x) => x.id !== st.id);
+    await writeSettings({ captionPresets: [...list, st] });
+    const cur = latestRef.current;
+    if (cur) await updateProject({ captions: { ...(cur.captions || { enabled: true, styleId: st.id }), styleId: st.id, overrides: undefined, custom: undefined } });
+    addLog(`Saved caption preset: ${st.name}`);
+  }, [writeSettings, updateProject, addLog]);
+
+  const deleteCaptionPreset = useCallback(async (id: string) => {
+    await writeSettings({ captionPresets: (appSettingsRef.current?.captionPresets || []).filter((x) => x.id !== id) });
+  }, [writeSettings]);
+
+  // ─── Auto build (audio-only → generated visuals → existing timeline builder) ───
+
+  const [autoJob, setAutoJob] = useState<AutoJobState | null>(null);
+  const [pendingAutoBuild, setPendingAutoBuild] = useState(false);
+  const autoCancelRef = useRef(false);
+
+  const withFlags = (seg: Segment, media: MediaItem[]): Segment => ({
+    ...seg, matchedMedia: media,
+    hasVideo: media.some((m) => m.kind === 'video'),
+    hasImages: media.some((m) => m.kind === 'image'),
+    hasMedia: media.length > 0,
+  });
+
+  const makeVisual = useCallback(async (seg: Segment, projectName: string, style: string | undefined, seed: number, prevDesign?: string): Promise<MediaItem> => {
+    const keywords = keywordsFor(seg, projectName);
+    let design: VisualDesignId = pickDesign(keywords, seed, style);
+    if (design === prevDesign) design = VISUAL_DESIGNS[(VISUAL_DESIGNS.findIndex((d) => d.id === design) + 1 + (seed % 3)) % VISUAL_DESIGNS.length].id;
+    const blob = await generateVisualBlob(design, keywords, seg.text, seed);
+    const id = genId();
+    await saveBlob(id, blob);
+    const generated: GeneratedVisual = { design, keywords, seed };
+    return { id, kind: 'image', name: `${seg.index}.jpg`, segment: seg.index, subIndex: 0, blobId: id, size: blob.size, width: 1920, height: 1080, generated };
+  }, []);
+
+  /** Search all free providers for a segment and save the first unused image. */
+  const fetchStockFor = useCallback(async (seg: Segment, projectName: string, used: Set<string>, query?: string): Promise<MediaItem | null> => {
+    const keys = { pexelsKey: appSettingsRef.current?.pexelsKey, pixabayKey: appSettingsRef.current?.pixabayKey };
+    const qs = query ? [query] : queriesFor(keywordsFor(seg, projectName));
+    for (const q of qs) {
+      const results: StockResult[] = await searchStock(q, keys, undefined, used);
+      for (const r of results) {
+        if (!r.fileUrl || used.has(r.fileUrl)) continue;
+        try {
+          const blob = await downloadStock(r);
+          used.add(r.fileUrl);
+          const id = genId();
+          await saveBlob(id, blob);
+          return { id, kind: 'image', name: `${seg.index}.jpg`, segment: seg.index, subIndex: 0, blobId: id, size: blob.size, width: r.width, height: r.height, source: toMediaSource(r, q) };
+        } catch { /* try the next result */ }
+      }
+    }
+    return null;
+  }, []);
+
+  const queueAutoBuild = useCallback(() => setPendingAutoBuild(true), []);
+  const cancelAutoBuild = useCallback(() => { autoCancelRef.current = true; cancelTranscribeRef.current = true; }, []);
+  const dismissAutoJob = useCallback(() => setAutoJob(null), []);
+
+  const runAutoBuild = useCallback(async () => {
+    setPendingAutoBuild(false);
+    let cur = latestRef.current;
+    if (!cur) return;
+    autoCancelRef.current = false;
+    const job: AutoJobState = { stage: 'transcribe', message: 'Transcribing audio…', progress: 0.05, segments: [] };
+    const push = () => setAutoJob({ ...job, segments: [...job.segments] });
+    push();
+    try {
+      // 1) Transcribe with the existing pipeline (unchanged) when needed.
+      if (!cur.transcript?.length || !cur.processed) {
+        await runPipeline();
+        await new Promise((r) => setTimeout(r, 80));
+        cur = latestRef.current!;
+      }
+      if (autoCancelRef.current) { job.stage = 'cancelled'; job.message = 'Cancelled'; push(); return; }
+
+      // 2) Segments: keep a pasted script's segments; otherwise sentence groups from the transcript.
+      let segs: Segment[] = cur.segments;
+      if (!segs.length) {
+        segs = segmentsFromTranscript(cur.transcript || [], cur.audioDuration).map((g, i) => ({
+          id: genId(), index: i + 1, text: g.text, startTime: g.startTime, endTime: g.endTime,
+          confidence: cur!.transcript?.length ? 1 : 0, lowConfidence: !cur!.transcript?.length,
+          matchedMedia: [], hasVideo: false, hasImages: false, hasMedia: false,
+        }));
+        addLog(`Auto mode: ${segs.length} segments from the transcript.`);
+      }
+      // Own media (optional folder) matched by number, exactly like the normal flow.
+      const own = await scanMediaFolders(cur);
+      if (own.length) {
+        const bySeg = new Map<number, MediaItem[]>();
+        for (const m of own) bySeg.set(m.segment, [...(bySeg.get(m.segment) || []), m]);
+        segs = segs.map((sg) => (sg.matchedMedia.length ? sg : withFlags(sg, (bySeg.get(sg.index) || []).sort(naturalSort))));
+      }
+      job.segments = segs.map((sg) => ({ index: sg.index, status: sg.matchedMedia.length ? 'own' : 'pending', keywords: keywordsFor(sg, cur!.name) }));
+      job.stage = 'visuals'; job.message = 'Finding free images…'; job.progress = 0.4; push();
+
+      // 3) Free stock images per segment (3 at a time). Nothing found → left
+      //    empty so the existing rule extends the previous image over it.
+      const style = cur.autoAnimation?.style;
+      const used = new Set<string>(segs.flatMap((sg) => sg.matchedMedia.map((m) => m.source?.fileUrl || '')).filter(Boolean));
+      const todo = segs.map((sg, i) => i).filter((i) => !segs[i].matchedMedia.length);
+      let doneN = 0;
+      const worker = async () => {
+        while (todo.length && !autoCancelRef.current) {
+          const i = todo.shift()!;
+          const sg = segs[i];
+          job.segments[i].status = 'searching'; push();
+          let item = await fetchStockFor(sg, cur!.name, used).catch(() => null);
+          if (!item && appSettingsRef.current?.textCardFallback) item = await makeVisual(sg, cur!.name, style, sg.index * 17 + 3);
+          if (item) { segs[i] = withFlags(sg, [item]); job.segments[i].status = item.source ? 'downloaded' : 'done'; job.segments[i].provider = item.source?.provider; }
+          else job.segments[i].status = 'not-found';
+          doneN++;
+          job.progress = 0.4 + 0.45 * (doneN / Math.max(1, segs.length));
+          job.message = `Finding free images… ${doneN}/${segs.length}`;
+          push();
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      const notFound = job.segments.filter((x) => x.status === 'not-found').length;
+      if (notFound) addLog(`${notFound} segment(s) had no free image — the previous image extends over them. Use Re-fetch or add your own.`, 'warn');
+      if (autoCancelRef.current) { job.stage = 'cancelled'; job.message = 'Cancelled — project kept as is'; push(); return; }
+
+      // 4) Existing timeline builder (unchanged) — empty segments extend the previous image.
+      job.stage = 'timeline'; job.message = 'Building timeline…'; job.progress = 0.9; push();
+      const clips = buildTimeline(segs);
+      await updateProject({ segments: segs, clips, processed: true, autoMedia: true });
+      job.stage = 'style'; job.message = 'Applying style…'; job.progress = 0.97; push();
+      await new Promise((r) => setTimeout(r, 150));
+      job.stage = 'done'; job.message = `Ready — ${clips.length} clips`; job.progress = 1; push();
+      addLog(`Auto build complete: ${segs.length} segments, ${clips.length} clips.`);
+    } catch (e: any) {
+      job.stage = 'error'; job.error = e.message; job.message = 'Failed'; push();
+      addLog(`Auto build failed: ${e.message}`, 'error');
+    }
+  }, [runPipeline, scanMediaFolders, updateProject, addLog, makeVisual, fetchStockFor]);
+
+  const rebuildWith = useCallback(async (segs: Segment[]) => {
+    await updateProject({ segments: segs, clips: buildTimeline(segs) });
+  }, [updateProject]);
+
+  const regenerateVisual = useCallback(async (segIndex: number) => {
+    const cur = latestRef.current;
+    if (!cur) return;
+    const i = cur.segments.findIndex((s2) => s2.index === segIndex);
+    if (i < 0) return;
+    const sg = cur.segments[i];
+    const old = sg.matchedMedia.find((m) => m.generated);
+    const seed = (old?.generated?.seed ?? segIndex * 17) + 101;
+    const item = await makeVisual(sg, cur.name, cur.autoAnimation?.style, seed, old?.generated?.design);
+    const segs = [...cur.segments];
+    segs[i] = withFlags(sg, [item, ...sg.matchedMedia.filter((m) => !m.generated)]);
+    await rebuildWith(segs);
+  }, [makeVisual, rebuildWith]);
+
+  const setSegmentOwnMedia = useCallback(async (segIndex: number, files: File[]) => {
+    const cur = latestRef.current;
+    if (!cur || !files.length) return;
+    const i = cur.segments.findIndex((s2) => s2.index === segIndex);
+    if (i < 0) return;
+    const items: MediaItem[] = [];
+    for (let k = 0; k < files.length; k++) {
+      const f = files[k];
+      const kind = isVideoFile(f.name) ? 'video' : isImageFile(f.name) ? 'image' : null;
+      if (!kind) continue;
+      const id = genId();
+      await saveBlob(id, f);
+      items.push({ id, kind, name: f.name, segment: segIndex, subIndex: k, blobId: id, size: f.size, duration: kind === 'video' ? await probeVideoDuration(f) : undefined });
+    }
+    if (!items.length) return;
+    const segs = [...cur.segments];
+    segs[i] = withFlags(cur.segments[i], items);
+    await rebuildWith(segs);
+    addLog(`Segment ${segIndex}: replaced with ${items.length} file(s) of your own.`);
+  }, [rebuildWith, addLog]);
+
+  const removeSegmentMedia = useCallback(async (segIndex: number, mediaId: string) => {
+    const cur = latestRef.current;
+    if (!cur) return;
+    const i = cur.segments.findIndex((s2) => s2.index === segIndex);
+    if (i < 0) return;
+    const segs = [...cur.segments];
+    segs[i] = withFlags(cur.segments[i], cur.segments[i].matchedMedia.filter((m) => m.id !== mediaId));
+    await rebuildWith(segs);
+  }, [rebuildWith]);
+
+  const fillMissingWithVisuals = useCallback(async () => {
+    const cur = latestRef.current;
+    if (!cur) return;
+    const segs = [...cur.segments];
+    let n = 0;
+    for (let i = 0; i < segs.length; i++) {
+      if (segs[i].matchedMedia.length) continue;
+      segs[i] = withFlags(segs[i], [await makeVisual(segs[i], cur.name, cur.autoAnimation?.style, segs[i].index * 17 + 3)]);
+      n++;
+    }
+    if (n) { await rebuildWith(segs); addLog(`Generated ${n} visual(s) for segments without media.`); }
+  }, [makeVisual, rebuildWith, addLog]);
+
+  const refetchSegment = useCallback(async (segIndex: number, query?: string): Promise<boolean> => {
+    const cur = latestRef.current;
+    if (!cur) return false;
+    const i = cur.segments.findIndex((s2) => s2.index === segIndex);
+    if (i < 0) return false;
+    const used = new Set<string>(cur.segments.flatMap((sg) => sg.matchedMedia.map((m) => m.source?.fileUrl || '')).filter(Boolean));
+    const item = await fetchStockFor(cur.segments[i], cur.name, used, query?.trim() || undefined);
+    if (!item) { addLog(`Segment ${segIndex}: no new free image found${query ? ` for “${query}”` : ''}.`, 'warn'); return false; }
+    const segs = [...cur.segments];
+    segs[i] = withFlags(cur.segments[i], [item]);
+    await rebuildWith(segs);
+    addLog(`Segment ${segIndex}: new image from ${item.source?.provider} (${item.source?.license}).`);
+    return true;
+  }, [fetchStockFor, rebuildWith, addLog]);
+
+  const fillMissingWithStock = useCallback(async (): Promise<number> => {
+    const cur = latestRef.current;
+    if (!cur) return 0;
+    const segs = [...cur.segments];
+    const used = new Set<string>(segs.flatMap((sg) => sg.matchedMedia.map((m) => m.source?.fileUrl || '')).filter(Boolean));
+    let n = 0;
+    for (let i = 0; i < segs.length; i++) {
+      if (segs[i].matchedMedia.length) continue;
+      const item = await fetchStockFor(segs[i], cur.name, used).catch(() => null);
+      if (item) { segs[i] = withFlags(segs[i], [item]); n++; }
+    }
+    if (n) { await rebuildWith(segs); addLog(`Found free images for ${n} empty segment(s).`); }
+    return n;
+  }, [fetchStockFor, rebuildWith, addLog]);
+
+  const h = historyRef.current;
+  void historyVersion;
 
   const value: StoreContextValue = {
     projects,
@@ -1443,6 +1915,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     saveSettings,
     addLog,
     clearLogs,
+    undo, redo,
+    canUndo: h.past.length > 0,
+    canRedo: h.future.length > 0,
+    saveState,
+    startMultiExport,
+    setMusic, detectSilence, clearSilence,
+    saveRecipe, applyRecipe, deleteRecipe,
+    saveCaptionPreset, deleteCaptionPreset,
+    autoJob, pendingAutoBuild, queueAutoBuild, runAutoBuild, cancelAutoBuild, dismissAutoJob,
+    regenerateVisual, setSegmentOwnMedia, removeSegmentMedia, fillMissingWithVisuals,
+    refetchSegment, fillMissingWithStock,
   };
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
