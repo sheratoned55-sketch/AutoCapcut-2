@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, ReactNode, useCallback } from 'react';
-import { Project, Segment, MediaItem, Clip, TranscriptWord, PipelineStep, FolderRefs, AudioPart, ProjectMode, CapCutTemplate, AppSettings, ClipAnim, ClipAnimationConfig, ClipTransition, AnimCategory, VideoExportSettings, AspectRatio, Recipe, CaptionStyleDef, GeneratedVisual } from './types';
+import { Project, Segment, MediaItem, Clip, TranscriptWord, PipelineStep, FolderRefs, AudioPart, ProjectMode, CapCutTemplate, AppSettings, ClipAnim, ClipAnimationConfig, ClipTransition, AnimCategory, VideoExportSettings, AspectRatio, Recipe, CaptionStyleDef, GeneratedVisual, ScanReport } from './types';
 import { saveProject, getAllProjects, deleteProject, getHandle, getBlob, saveBlob, saveHandle, getStorageEstimate, saveTemplate, getAllTemplates, deleteTemplate, getSetting, setSetting } from './lib/db';
-import { genId, isAudioFile, isImageFile, isVideoFile, verifyPermission, readFileFromHandle, pickFolder, requestReadPermissions } from './lib/fs';
+import { genId, isAudioFile, isImageFile, isVideoFile, verifyPermission, readFileFromHandle, pickFolder, requestReadPermissions, listDirFiles, fileFromDir } from './lib/fs';
 import { decodeAndConcatAudio, detectSilences, snapToSilence, transcribeAudio, alignAllSegments, loadWhisperModel, decodeAudioParts, buildPartOffsets, transcribeAudioParts } from './lib/audio';
 import { transcribeOnline, onlineAvailable } from './lib/online';
 import { transcribeNative, nativeAvailable } from './lib/native';
@@ -11,7 +11,7 @@ import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal } from './lib
 import { catalogFor } from './lib/animations';
 import { composeProject, buildRenderCtx } from './lib/compose';
 import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUDIO_MIX } from './lib/audiomix';
-import { segmentsFromTranscript, generateVisualBlob, pickDesign, keywordsFor, VISUAL_DESIGNS, VisualDesignId } from './lib/visuals';
+import { segmentsFromTranscript, segmentsFromTranscriptN, generateVisualBlob, pickDesign, keywordsFor, VISUAL_DESIGNS, VisualDesignId } from './lib/visuals';
 import { searchStock, downloadStock, toMediaSource, queriesFor, StockResult } from './lib/stock';
 import { videoStyle, buildAutoTemplates } from './lib/videostyles';
 
@@ -120,6 +120,9 @@ interface StoreContextValue {
   removeSegmentMedia: (segIndex: number, mediaId: string) => Promise<void>;
   fillMissingWithVisuals: () => Promise<void>;
   refetchSegment: (segIndex: number, query?: string) => Promise<boolean>;
+  /** what the last media-folder scan found / skipped */
+  scanReport: ScanReport | null;
+  rescanMedia: () => Promise<ScanReport | null>;
   fillMissingWithStock: () => Promise<number>;
 }
 
@@ -380,104 +383,66 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ─── Scan media folders ──────────────────────────────────
+  const [scanReport, setScanReport] = useState<ScanReport | null>(null);
   const scanMediaFolders = useCallback(async (project: Project): Promise<MediaItem[]> => {
+    // Same matching as before (file number → segment). Additions: both folders
+    // accept images AND videos, subfolders are scanned, more name styles are
+    // understood, and every skipped file is reported instead of vanishing.
     const items: MediaItem[] = [];
+    const report: ScanReport = { at: Date.now(), images: 0, videos: 0, unnumbered: [], unsupported: [], noSegment: [], denied: [] };
+    const consider = async (name: string, path: string, getFile: () => Promise<File>, extra: Partial<MediaItem>) => {
+      const base = path.split('/').pop() || name;
+      const img = isImageFile(base), vid = isVideoFile(base);
+      if (!img && !vid) { if (!isAudioFile(base) && !/^(desktop\.ini|thumbs\.db)$/i.test(base)) report.unsupported.push(path); return; }
+      const parsed = parseMediaName(base);
+      if (!parsed) { report.unnumbered.push(path); return; }
+      const file = await getFile();
+      if (img) {
+        items.push({ id: genId(), kind: 'image', name: base, segment: parsed.segment, subIndex: parsed.subIndex, size: file.size, ...extra });
+        report.images++;
+      } else {
+        const duration = await probeVideoDuration(file);
+        items.push({ id: genId(), kind: 'video', name: base, segment: parsed.segment, subIndex: parsed.subIndex, size: file.size, duration, ...extra });
+        report.videos++;
+      }
+    };
 
     if (project.folders.mode === 'native') {
-      // Images folder
-      if (project.folders.imagesHandleId) {
-        const dirHandle = await getHandle(project.folders.imagesHandleId) as FileSystemDirectoryHandle | undefined;
-        if (dirHandle && await verifyPermission(dirHandle)) {
-          for await (const entry of (dirHandle as any).values()) {
-            if (entry.kind !== 'file') continue;
-            const parsed = parseMediaName(entry.name);
-            if (!parsed) continue;
-            if (isImageFile(entry.name)) {
-              const file = await entry.getFile();
-              items.push({
-                id: genId(),
-                kind: 'image',
-                name: entry.name,
-                segment: parsed.segment,
-                subIndex: parsed.subIndex,
-                handlePath: entry.name,
-                size: file.size,
-              });
-            }
-          }
-        }
-      }
-      // Videos folder
-      if (project.folders.videosHandleId) {
-        const dirHandle = await getHandle(project.folders.videosHandleId) as FileSystemDirectoryHandle | undefined;
-        if (dirHandle && await verifyPermission(dirHandle)) {
-          for await (const entry of (dirHandle as any).values()) {
-            if (entry.kind !== 'file') continue;
-            const parsed = parseMediaName(entry.name);
-            if (!parsed) continue;
-            if (isVideoFile(entry.name)) {
-              const file = await entry.getFile();
-              const duration = await probeVideoDuration(file);
-              items.push({
-                id: genId(),
-                kind: 'video',
-                name: entry.name,
-                segment: parsed.segment,
-                subIndex: parsed.subIndex,
-                handlePath: entry.name,
-                size: file.size,
-                duration,
-              });
-            }
-          }
-        }
-      }
-    } else {
-      // Fallback mode — blobs stored in db
-      if (project.folders.imagesBlobIds) {
-        for (const blobId of project.folders.imagesBlobIds) {
-          const blob = await getBlob(blobId);
-          if (!blob) continue;
-          // Need filename — stored as part of blob id mapping
-          // We stored the File object which has .name
-          const file = blob as File;
-          const parsed = parseMediaName(file.name);
-          if (!parsed || !isImageFile(file.name)) continue;
-          items.push({
-            id: genId(),
-            kind: 'image',
-            name: file.name,
-            segment: parsed.segment,
-            subIndex: parsed.subIndex,
-            blobId,
-            size: file.size,
-          });
-        }
-      }
-      if (project.folders.videosBlobIds) {
-        for (const blobId of project.folders.videosBlobIds) {
-          const blob = await getBlob(blobId);
-          if (!blob) continue;
-          const file = blob as File;
-          const parsed = parseMediaName(file.name);
-          if (!parsed || !isVideoFile(file.name)) continue;
-          const duration = await probeVideoDuration(file);
-          items.push({
-            id: genId(),
-            kind: 'video',
-            name: file.name,
-            segment: parsed.segment,
-            subIndex: parsed.subIndex,
-            blobId,
-            size: file.size,
-            duration,
-          });
+      for (const [folder, hid] of [['images', project.folders.imagesHandleId], ['videos', project.folders.videosHandleId]] as const) {
+        if (!hid) continue;
+        const dirHandle = await getHandle(hid) as FileSystemDirectoryHandle | undefined;
+        if (!dirHandle) continue;
+        if (!(await verifyPermission(dirHandle))) { report.denied.push(dirHandle.name); continue; }
+        for (const f of await listDirFiles(dirHandle)) {
+          await consider(f.handle.name, f.path, () => f.handle.getFile(), { handlePath: f.path, folder });
         }
       }
     }
+    // Blob-stored media (fallback mode, or files dropped into the wizard)
+    for (const blobId of [...(project.folders.imagesBlobIds || []), ...(project.folders.videosBlobIds || [])]) {
+      const blob = await getBlob(blobId);
+      if (!blob) continue;
+      const file = blob as File;
+      const rel = (file as any).webkitRelativePath ? String((file as any).webkitRelativePath).split('/').slice(1).join('/') : '';
+      await consider(file.name, rel || file.name, async () => file, { blobId });
+    }
 
+    if (project.segments.length) {
+      const have = new Set(project.segments.map((sg) => sg.index));
+      for (const it of items) if (!have.has(it.segment)) {
+        report.noSegment.push(it.name);
+        if (it.kind === 'image') report.images--; else report.videos--;
+      }
+    }
+    setScanReport(report);
+    const list = (a: string[]) => a.slice(0, 8).join(', ') + (a.length > 8 ? ` … +${a.length - 8} more` : '');
+    addLog(`Media scan: ${report.images} image(s), ${report.videos} video(s) matched to segments.`);
+    if (report.denied.length) addLog(`Could not read folder(s): ${report.denied.join(', ')} — click Reconnect (top bar) to grant access again.`, 'warn');
+    if (report.unnumbered.length) addLog(`${report.unnumbered.length} file(s) skipped — no segment number in the name (rename like 1.jpg, 2.jpg, 3-1.jpg): ${list(report.unnumbered)}`, 'warn');
+    if (report.unsupported.length) addLog(`${report.unsupported.length} file(s) skipped — not a supported image/video (use JPG/PNG/WEBP or MP4/MOV/WEBM): ${list(report.unsupported)}`, 'warn');
+    if (report.noSegment.length) addLog(`${report.noSegment.length} file(s) have numbers higher than your segments (script has ${project.segments.length}): ${list(report.noSegment)}`, 'warn');
     return items.sort(naturalSort);
-  }, []);
+  }, [addLog]);
 
   // ─── Run full pipeline ───────────────────────────────────
   const runPipeline = useCallback(async () => {
@@ -906,14 +871,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           continue;
         }
         if (media.handlePath) {
-          // find which folder
-          const folderId = media.kind === 'video' ? project.folders.videosHandleId : project.folders.imagesHandleId;
+          const folderId = media.folder === 'videos' ? project.folders.videosHandleId : media.folder === 'images' ? project.folders.imagesHandleId
+            : media.kind === 'video' ? project.folders.videosHandleId : project.folders.imagesHandleId;
           if (folderId) {
             const dirHandle = await getHandle(folderId) as FileSystemDirectoryHandle | undefined;
             if (dirHandle && await verifyPermission(dirHandle)) {
-              const fileHandle = await dirHandle.getFileHandle(media.handlePath);
-              const file = await fileHandle.getFile();
-              blobs.set(id, file);
+              try { blobs.set(id, await fileFromDir(dirHandle, media.handlePath)); } catch { /* moved/deleted */ }
             }
           }
         }
@@ -1697,6 +1660,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setPendingAutoBuild(false);
     let cur = latestRef.current;
     if (!cur) return;
+    // Ask for folder access now, while the click still counts as a user gesture.
+    await requestReadPermissions(projectHandlesRef.current);
     autoCancelRef.current = false;
     const job: AutoJobState = { stage: 'transcribe', message: 'Transcribing audio…', progress: 0.05, segments: [] };
     const push = () => setAutoJob({ ...job, segments: [...job.segments] });
@@ -1710,18 +1675,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       if (autoCancelRef.current) { job.stage = 'cancelled'; job.message = 'Cancelled'; push(); return; }
 
-      // 2) Segments: keep a pasted script's segments; otherwise sentence groups from the transcript.
+      // 2) Your own media (optional folder), scanned first so it can shape the segments.
+      const own = await scanMediaFolders(cur);
+      const maxNum = own.reduce((m, it) => Math.max(m, it.segment), 0);
+      // Segments: keep a pasted script's segments. No script → one segment per
+      // numbered file when you gave media (1.jpg → segment 1…), else sentence groups.
       let segs: Segment[] = cur.segments;
       if (!segs.length) {
-        segs = segmentsFromTranscript(cur.transcript || [], cur.audioDuration).map((g, i) => ({
+        const groups = maxNum >= 2 && maxNum <= 2000
+          ? segmentsFromTranscriptN(cur.transcript || [], cur.audioDuration, maxNum)
+          : segmentsFromTranscript(cur.transcript || [], cur.audioDuration);
+        segs = groups.map((g, i) => ({
           id: genId(), index: i + 1, text: g.text, startTime: g.startTime, endTime: g.endTime,
           confidence: cur!.transcript?.length ? 1 : 0, lowConfidence: !cur!.transcript?.length,
           matchedMedia: [], hasVideo: false, hasImages: false, hasMedia: false,
         }));
-        addLog(`Auto mode: ${segs.length} segments from the transcript.`);
+        addLog(maxNum >= 2
+          ? `Auto mode: ${segs.length} segments — one per numbered file (${own.length} file(s) found).`
+          : `Auto mode: ${segs.length} segments from the transcript.`);
       }
-      // Own media (optional folder) matched by number, exactly like the normal flow.
-      const own = await scanMediaFolders(cur);
       if (own.length) {
         const bySeg = new Map<number, MediaItem[]>();
         for (const m of own) bySeg.set(m.segment, [...(bySeg.get(m.segment) || []), m]);
@@ -1869,6 +1841,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return n;
   }, [fetchStockFor, rebuildWith, addLog]);
 
+  /** Re-scan the media folders now (with fresh permission from this click) and report. */
+  const rescanMedia = useCallback(async (): Promise<ScanReport | null> => {
+    const cur = latestRef.current;
+    if (!cur) return null;
+    await requestReadPermissions(projectHandlesRef.current);
+    await scanMediaFolders(cur);
+    return null;
+  }, [scanMediaFolders]);
+
   const h = historyRef.current;
   void historyVersion;
 
@@ -1936,6 +1917,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     autoJob, pendingAutoBuild, queueAutoBuild, runAutoBuild, cancelAutoBuild, dismissAutoJob,
     regenerateVisual, setSegmentOwnMedia, removeSegmentMedia, fillMissingWithVisuals,
     refetchSegment, fillMissingWithStock,
+    scanReport, rescanMedia,
   };
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

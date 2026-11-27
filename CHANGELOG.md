@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.1 — images are detected reliably
+
+- **More file names understood:** `Scene 2.png`, `image_03.jpg`, `4 (1).jpg`, `12 - police car.jpg`, `img-4-2.jpg`, `Segment 7a.jpg` now match their segment (names that already worked are unchanged; camera names like `DSC0001234.jpg` are still ignored).
+- **`.jfif`, `.avif`, `.jpe` images** are supported (Windows often saves downloaded JPGs as .jfif).
+- **Subfolders** inside the chosen folder are scanned (2 levels).
+- **Images and videos can be in the same folder** — a video in the images folder (or an image in the videos folder) is used.
+- **Nothing is skipped silently:** the Media panel shows what was found and lists every skipped file with the reason (no number in the name, unsupported format like HEIC, number higher than your segments, or no folder access) plus **scan again**.
+- **Folder access** is requested at the moment you click (Create / Auto build), so access lost after restarting the app no longer makes images disappear.
+- **No script + numbered images:** Auto build now makes exactly one segment per image number (cut at sentence ends), so image 1 → segment 1, image 2 → segment 2…
+
 ## 2.2.0
 
 **Sound effects — 31 sounds, all made in the app (no sound files)**

@@ -60,6 +60,46 @@ export function segmentsFromTranscript(words: TranscriptWord[], audioDuration: n
   return out.filter((s, i) => s.endTime > s.startTime || i === out.length - 1);
 }
 
+/**
+ * Audio + numbered media, no script: exactly `n` contiguous segments (one per
+ * image number), with cut points snapped to sentence ends near even spacing.
+ */
+export function segmentsFromTranscriptN(words: TranscriptWord[], audioDuration: number, n: number): { text: string; startTime: number; endTime: number }[] {
+  n = Math.max(1, Math.floor(n));
+  if (words.length < n) {
+    const d = audioDuration / n;
+    return Array.from({ length: n }, (_, i) => ({
+      text: words.filter((w) => w.start >= i * d && w.start < (i + 1) * d).map((w) => w.word.trim()).join(' '),
+      startTime: i * d, endTime: i === n - 1 ? audioDuration : (i + 1) * d,
+    }));
+  }
+  const cuts: number[] = []; // word index where each segment 2..n starts
+  const avg = audioDuration / n;
+  let prev = 0;
+  for (let k = 1; k < n; k++) {
+    const target = k * avg;
+    const minIdx = prev + 1, maxIdx = words.length - (n - k);
+    let best = -1, bestScore = Infinity;
+    for (let i = minIdx; i <= maxIdx; i++) {
+      const dist = Math.abs(words[i].start - target);
+      if (dist > avg * 0.45 && best !== -1) { if (words[i].start > target) break; continue; }
+      const sentence = /[.!?؟۔]$/.test(words[i - 1].word.trim()) ? 0 : /[,;:]$/.test(words[i - 1].word.trim()) ? 0.35 : 1;
+      const score = dist / avg + sentence * 0.5;
+      if (score < bestScore) { bestScore = score; best = i; }
+    }
+    if (best < minIdx) best = Math.min(maxIdx, minIdx);
+    cuts.push(best); prev = best;
+  }
+  const bounds = [0, ...cuts, words.length];
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const ws = words.slice(bounds[k], bounds[k + 1]);
+    out.push({ text: ws.map((w) => w.word.trim()).join(' '), startTime: k === 0 ? 0 : words[bounds[k]].start, endTime: 0 });
+  }
+  for (let k = 0; k < n; k++) out[k].endTime = k < n - 1 ? out[k + 1].startTime : audioDuration;
+  return out;
+}
+
 /** Pick a design that suits the words (deterministic, varies with seed). */
 export function pickDesign(keywords: string[], seed: number, style?: string): VisualDesignId {
   const k = keywords.join(' ').toLowerCase();
