@@ -107,6 +107,7 @@ function VideoStyleSection({ src }: { src: { img: CanvasImageSource; w: number; 
   const [tpl, setTpl] = useState(true);
   const [look, setLook] = useState(true);
   const [caps, setCaps] = useState(true);
+  const [snd, setSnd] = useState(true);
   const active = project.autoAnimation?.enabled ? project.autoAnimation?.pack : undefined;
   const autoT = (project.templateInstances || []).filter((t) => t.auto);
   return (
@@ -115,10 +116,11 @@ function VideoStyleSection({ src }: { src: { img: CanvasImageSource; w: number; 
       <Toggle checked={tpl} onChange={setTpl} label="Add story templates" hint="Intro, chapter cards, labels, fact boxes, outro — editable in the Template tab" />
       <Toggle checked={look} onChange={setLook} label="Use matching documentary look" />
       <Toggle checked={caps} onChange={setCaps} label="Use matching captions" />
+      <Toggle checked={snd} onChange={setSnd} label="Add matching sound effects" hint="Auto sound design with this style's flavour (whooshes, impacts, pops…)" />
       <div className="grid grid-cols-2 gap-1.5">
         {VIDEO_STYLES.map((v) => (
           <PackTile key={v.id} v={v} src={src} active={active === v.id}
-            onApply={() => store.updateProject(applyVideoStyle(project, v.id, { templates: tpl && project.processed, look, captions: caps }))} />
+            onApply={() => store.updateProject(applyVideoStyle(project, v.id, { templates: tpl && project.processed, look, captions: caps, sounds: snd }))} />
         ))}
       </div>
       {!project.processed && <p className="text-2xs text-amber-400">Story templates are placed after Process / Auto build (motion & look apply now).</p>}

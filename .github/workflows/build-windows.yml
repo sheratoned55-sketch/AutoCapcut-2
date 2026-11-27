@@ -89,8 +89,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.1.0 (latest)
+          name: AutoCapcut for Windows v2.2.0 (latest)
           body: |
+            **v2.2.0 — 31 in-app sound effects with auto sound design, and 32 animation templates (14 new motion & callout templates).**
+
             **v2.1.0 — video template styles (documentary, storytelling, trailer, viral…), 21 documentary looks for images & videos, and project delete fixed.**
 
             - **12 video template styles:** each one changes the camera motion, transitions, captions and adds story templates (intro, chapters, labels, outro) automatically.
@@ -101,13 +103,13 @@ jobs:
 
             - **New pro editor:** media bin, program monitor, inspector (Script · Template · Captions · Animation · Color · Audio · Export) and a multi-track timeline (video, templates, captions, voiceover, music, SFX). Undo/redo, autosave, English/Urdu labels.
             - **One-Click Auto Edit:** drop your voiceover → transcribe → free stock images per segment (Pexels / Pixabay with your free keys, Wikimedia Commons, Openverse) with source + licence badges → timeline → style. Segments with no result extend the previous image.
-            - **18 documentary templates**, **21 caption styles** (custom styles, presets, find & replace, SRT), **auto Ken Burns + punch-ins + transitions**, **colour grades, grain, vignette**.
-            - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 14 built-in SFX, voice clean.
+            - **32 animation templates**, **21 caption styles** (custom styles, presets, find & replace, SRT), **auto Ken Burns + punch-ins + transitions**, **colour grades, grain, vignette**.
+            - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.1.0`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.2.0`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.1.0.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.1.0.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.2.0.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.2.0.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false

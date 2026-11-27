@@ -9,6 +9,7 @@ import { drawTemplate } from './templates';
 import { TimeRemap, SfxEvent, DEFAULT_AUDIO_MIX } from './audiomix';
 import { transitionDefaultDuration } from './transitions';
 import { drawFilmFx, drawFilmFrame, hasFilm, weaveOffset } from './filmfx';
+import { designSounds, flavorForPack, SoundFlavor } from './sounddesign';
 
 export interface ComposeResult {
   transitions: Record<string, ClipTransition>;
@@ -99,14 +100,19 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
 
   // sfx events (source time)
   const sfx: SfxEvent[] = [];
+  const effTrans = effectiveTransitions(project);
+  if (mix.sfx.smart) {
+    sfx.push(...designSounds({ clips, transitions: effTrans, templates, keywordTimes: kwTimes, flavor: (mix.sfx.flavor as SoundFlavor) || flavorForPack(aa.pack) }));
+  } else {
   if (mix.sfx.whoosh) for (let i = 1; i < clips.length; i++) if (clips[i].segmentIndex !== clips[i - 1].segmentIndex && clips[i].media.id !== clips[i - 1].media.id) sfx.push({ time: clips[i].start, kind: mix.sfx.onCut || 'whoosh' });
   if (mix.sfx.reveal) for (const t of templates) sfx.push({ time: t.start, kind: mix.sfx.onTemplate || 'reveal' });
   if (mix.sfx.click) for (const t of kwTimes) sfx.push({ time: t, kind: mix.sfx.onKeyword || 'click' });
+  }
   for (const e of mix.sfxEvents || []) sfx.push({ time: e.time, kind: e.kind });
   sfx.sort((a, b) => a.time - b.time);
 
   return {
-    transitions: effectiveTransitions(project),
+    transitions: effTrans,
     hooks,
     captionLines,
     captionStyle,

@@ -76,8 +76,8 @@ export function AutoEditWizard({ onClose, initialRecipe }: { onClose: () => void
       }
       await store.createProject(name.trim() || 'Auto edit', folders);
       const setup = styleSetup(style, capStyle, capOn);
-      const anim = applyVideoStyle({ ...setup } as Project, pack, { templates: false, look: false, captions: false }).autoAnimation;
-      await store.updateProject({ ...setup, autoAnimation: anim });
+      const vs = applyVideoStyle({ ...setup } as Project, pack, { templates: false, look: false, captions: false, sounds: true });
+      await store.updateProject({ ...setup, autoAnimation: vs.autoAnimation, audioMix: vs.audioMix });
       if (recipe) await store.applyRecipe(recipe);
       store.queueAutoBuild();
       onClose();

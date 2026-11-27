@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.0
+
+**Sound effects — 31 sounds, all made in the app (no sound files)**
+- New: Swoosh Up, Wind Pass, Reverse Swell, Record Scratch, Bass Drop, Orchestral Stinger, Thunder, Tension Drone, Clock Tick-Tock, Pop, Bubble Pop, Sparkle, Data Beep, Cash Register, Keyboard Typing, Page Turn, Marker Scribble — grouped as Transitions, Impacts, Tension, Text & UI, Foley.
+- **Auto sound design:** a matching sound for every transition, every template animation beat (shutter clicks on photo drops, typing on documents, ding on fact boxes, cash register on money counters…), keyword pops and hard cuts — timed to the exact frame, never stacked, sitting under the voice.
+- 9 sound flavours (Documentary, Storytelling, Trailer, Viral, True Crime, News, Explainer, Dreamy, Retro); each video template style switches on its own flavour. Per-template sound override (auto / none / any sound).
+
+**Animation templates — 32 (14 new “Motion & Callouts”)**
+- Subscribe Reminder, Kinetic Text, Quote Card, Countdown Number, Number Counter, Map Pin Drop, Arrow Callout, Zoom Spotlight, Split Screen ×3, Breaking News Bar, Pinned Polaroid, Typewriter Title, Glitch Title, Highlighted Quote.
+- Video template styles now use them automatically (Viral: kinetic hook + subscribe; Explainer: number counter; News: breaking-news bar; True Crime: pinned polaroid + spotlight; History: map pin + quote; Storytelling: typewriter intro; Mystery: glitch intro…).
+
 ## 2.1.0
 
 **Fixes**

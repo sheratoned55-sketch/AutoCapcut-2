@@ -228,6 +228,8 @@ export interface TemplateInstance {
   speed: number;
   /** placed automatically by a video template style (replaced when another style is applied) */
   auto?: boolean;
+  /** sound for this template: 'auto' (matching, default), 'none', or a sound id */
+  sfx?: string;
 }
 
 export type GradePresetId = 'none' | 'teal-orange' | 'vintage-film' | 'dark-moody' | 'golden-hour' | 'bw-archive' | 'sepia-1900' | 'cold-archive' | 'faded-70s';
@@ -305,6 +307,10 @@ export interface AudioMixSettings {
     whoosh: boolean; reveal: boolean; click: boolean; volume: number;
     /** which built-in sound plays on segment cuts / template reveals / keyword pops */
     onCut?: string; onTemplate?: string; onKeyword?: string;
+    /** auto sound design: matching sounds for every transition, template beat and keyword */
+    smart?: boolean;
+    /** sound flavour for auto sound design (lib/sounddesign.ts) */
+    flavor?: string;
   };
   /** SFX placed by hand on the SFX track (source seconds) */
   sfxEvents?: { id: string; time: number; kind: string }[];

@@ -60,7 +60,7 @@ export function HomeScreen() {
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Card primary icon={<Wand2 size={20} />} title={t('Create from Audio (Auto)')} desc="One-Click Auto Edit: drop your voiceover, get a finished edit." onClick={() => setWizard({})} />
           <Card icon={<FolderInput size={20} />} title={t('Create from My Media')} desc="Script + numbered images/videos, matched to your audio." onClick={() => setShowNew(true)} />
-          <Card icon={<LayoutTemplate size={20} />} title={t('Templates Gallery')} desc="18 documentary templates — hover to preview." onClick={() => setGallery(true)} />
+          <Card icon={<LayoutTemplate size={20} />} title={t('Templates Gallery')} desc="32 animated templates — story, documentary, motion & callouts. Hover to preview." onClick={() => setGallery(true)} />
           <Card icon={<FolderOpen size={20} />} title={t('My Projects')} desc={`${projects.length} project${projects.length === 1 ? '' : 's'} on this PC.`} onClick={() => listRef.current?.scrollIntoView({ behavior: 'smooth' })} />
         </section>
 
