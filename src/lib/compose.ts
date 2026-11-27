@@ -3,11 +3,13 @@
 // monitor and the MP4 exporter call this, so preview == export.
 import { CaptionStyleDef, Clip, ClipTransition, Project } from '../types';
 import { TimelineRenderCtx, DrawSource } from './render';
-import { DEFAULT_AUTO_ANIM, DEFAULT_GRADE, drawGrain, drawGradeTints, drawVignette, gradeFilter, kenBurnsPlan, kenBurnsTransform, meanLuminance, punchScale } from './fx';
+import { motionTransform, DEFAULT_AUTO_ANIM, DEFAULT_GRADE, drawGrain, drawGradeTints, drawVignette, gradeFilter, kenBurnsPlan, kenBurnsTransform, meanLuminance, punchScale } from './fx';
 import { buildCaptionLines, CapLine, drawCaptions, resolveCaptionStyle } from './captions';
 import { drawTemplate } from './templates';
 import { TimeRemap, SfxEvent, DEFAULT_AUDIO_MIX } from './audiomix';
 import { transitionDefaultDuration } from './transitions';
+import { drawFilmFx, drawFilmFrame, hasFilm, weaveOffset } from './filmfx';
+import { designSounds, flavorForPack, SoundFlavor } from './sounddesign';
 
 export interface ComposeResult {
   transitions: Record<string, ClipTransition>;
@@ -32,7 +34,9 @@ export function effectiveTransitions(project: Project): Record<string, ClipTrans
   const aa = { ...DEFAULT_AUTO_ANIM, ...(project.autoAnimation || {}) };
   if (!aa.enabled || aa.transition === 'none') return user;
   const out: Record<string, ClipTransition> = { ...user };
-  const set = aa.transition === 'auto' ? AUTO_SETS[aa.style || 'documentary'] || ['dissolve'] : [KIND_TO_ID[aa.transition] || 'dissolve'];
+  const set = aa.transition === 'auto'
+    ? (aa.transitionSet?.length ? aa.transitionSet : AUTO_SETS[aa.style || 'documentary'] || ['dissolve'])
+    : [KIND_TO_ID[aa.transition] || 'dissolve'];
   const clips = project.clips;
   let k = 0;
   for (let i = 1; i < clips.length; i++) {
@@ -77,7 +81,10 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
 
   const hooks: ComposeResult['hooks'] = {};
   if (plan.length) {
-    hooks.motion = (c, idx, localT) => kenBurnsTransform(plan[idx] ?? 0, localT, c.duration, aa.kenBurnsAmount);
+    const ms = aa.motionStyle || 'documentary';
+    hooks.motion = ms === 'documentary'
+      ? (c, idx, localT) => kenBurnsTransform(plan[idx] ?? 0, localT, c.duration, aa.kenBurnsAmount)
+      : (c, idx, localT) => motionTransform(ms, plan[idx] ?? 0, idx, localT, c.duration, aa.kenBurnsAmount);
   }
   if (punchTimes.length) hooks.punch = (t) => punchScale(t, punchTimes);
 
@@ -93,14 +100,19 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
 
   // sfx events (source time)
   const sfx: SfxEvent[] = [];
+  const effTrans = effectiveTransitions(project);
+  if (mix.sfx.smart) {
+    sfx.push(...designSounds({ clips, transitions: effTrans, templates, keywordTimes: kwTimes, flavor: (mix.sfx.flavor as SoundFlavor) || flavorForPack(aa.pack) }));
+  } else {
   if (mix.sfx.whoosh) for (let i = 1; i < clips.length; i++) if (clips[i].segmentIndex !== clips[i - 1].segmentIndex && clips[i].media.id !== clips[i - 1].media.id) sfx.push({ time: clips[i].start, kind: mix.sfx.onCut || 'whoosh' });
   if (mix.sfx.reveal) for (const t of templates) sfx.push({ time: t.start, kind: mix.sfx.onTemplate || 'reveal' });
   if (mix.sfx.click) for (const t of kwTimes) sfx.push({ time: t, kind: mix.sfx.onKeyword || 'click' });
+  }
   for (const e of mix.sfxEvents || []) sfx.push({ time: e.time, kind: e.kind });
   sfx.sort((a, b) => a.time - b.time);
 
   return {
-    transitions: effectiveTransitions(project),
+    transitions: effTrans,
     hooks,
     captionLines,
     captionStyle,
@@ -120,12 +132,15 @@ export function bindPost(project: Project, comp: ComposeResult, getSource: (id: 
   const capOn = !!project.captions?.enabled;
   const animate = project.captions?.animate !== false;
   const clips = project.clips;
-  if (!(grade.preset !== 'none' || Object.keys(grade.perClip || {}).length || grade.grain || grade.vignette || templates.length || capOn)) return undefined;
+  const film = hasFilm(grade.film) ? grade.film! : null;
+  if (!(grade.preset !== 'none' || Object.keys(grade.perClip || {}).length || grade.grain || grade.vignette || templates.length || capOn || film)) return undefined;
   return (ctx, time, clip, idx) => {
     const preset = clip ? (grade.perClip?.[clip.media.id] || grade.preset) : grade.preset;
     if (preset !== 'none') drawGradeTints(ctx, preset, grade.intensity ?? 1, W, H);
+    if (film) drawFilmFx(ctx, time, W, H, film);
     if (grade.vignette) drawVignette(ctx, grade.vignetteStrength, W, H);
     if (grade.grain) drawGrain(ctx, time, grade.grainStrength, W, H);
+    if (film) drawFilmFrame(ctx, time, W, H, film);
     for (const t of templates) {
       if (time < t.start) break;
       if (time >= t.start + t.duration) continue;
@@ -152,6 +167,7 @@ export function buildRenderCtx(project: Project, comp: ComposeResult, getSource:
     motion: comp.hooks.motion,
     punch: comp.hooks.punch,
     filterFor: comp.hooks.filterFor,
+    shake: (project.grade?.film?.weave || 0) > 0 ? (t: number) => weaveOffset(t, project.grade!.film!.weave) : undefined,
     post: bindPost(project, comp, getSource, W, H),
   };
 }

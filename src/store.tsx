@@ -13,6 +13,7 @@ import { composeProject, buildRenderCtx } from './lib/compose';
 import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUDIO_MIX } from './lib/audiomix';
 import { segmentsFromTranscript, generateVisualBlob, pickDesign, keywordsFor, VISUAL_DESIGNS, VisualDesignId } from './lib/visuals';
 import { searchStock, downloadStock, toMediaSource, queriesFor, StockResult } from './lib/stock';
+import { videoStyle, buildAutoTemplates } from './lib/videostyles';
 
 export interface VideoExportState {
   active: boolean;
@@ -125,7 +126,7 @@ interface StoreContextValue {
 const StoreContext = createContext<StoreContextValue | null>(null);
 
 /** Project fields that count as user edits (undo/redo). */
-const EDIT_KEYS = ['name', 'segments', 'clips', 'clipAnimations', 'transitions', 'videoExport', 'captions', 'templateInstances', 'grade', 'autoAnimation', 'audioMix', 'silence'];
+const EDIT_KEYS = ['name', 'segments', 'clips', 'clipAnimations', 'transitions', 'videoExport', 'captions', 'templateInstances', 'grade', 'autoAnimation', 'audioMix', 'silence', 'docStyle'];
 
 export function useStore() {
   const ctx = useContext(StoreContext);
@@ -1605,6 +1606,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       silence: cur.silence ? { enabled: cur.silence.enabled, thresholdDb: cur.silence.thresholdDb, minGap: cur.silence.minGap } : undefined,
       videoExport: cur.videoExport,
       templateStyle: cur.autoAnimation?.style,
+      docStyle: cur.docStyle,
     };
     await writeSettings({ recipes: [...(appSettingsRef.current?.recipes || []), r] });
     addLog(`Saved recipe: ${r.name}`);
@@ -1621,6 +1623,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (r.audioMix) up.audioMix = r.audioMix;
     if (r.videoExport) up.videoExport = r.videoExport;
     if (r.silence) up.silence = { ...r.silence, cuts: cur.silence?.cuts || [] };
+    if (r.docStyle) up.docStyle = r.docStyle;
     await updateProject(up);
     addLog(`Applied recipe: ${r.name}`);
   }, [updateProject, addLog]);
@@ -1758,6 +1761,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const clips = buildTimeline(segs);
       await updateProject({ segments: segs, clips, processed: true, autoMedia: true });
       job.stage = 'style'; job.message = 'Applying style…'; job.progress = 0.97; push();
+      // Video template style chosen in the wizard → place its story templates on the new segments.
+      const pack = videoStyle(cur.autoAnimation?.pack);
+      const now = latestRef.current;
+      if (pack && now && !(now.templateInstances || []).some((t) => t.auto)) {
+        const tpl = buildAutoTemplates(pack, now);
+        if (tpl.length) { await updateProject({ templateInstances: [...(now.templateInstances || []), ...tpl].sort((a, b) => a.start - b.start) }); addLog(`${pack.name}: placed ${tpl.length} story template(s).`); }
+      }
       await new Promise((r) => setTimeout(r, 150));
       job.stage = 'done'; job.message = `Ready — ${clips.length} clips`; job.progress = 1; push();
       addLog(`Auto build complete: ${segs.length} segments, ${clips.length} clips.`);

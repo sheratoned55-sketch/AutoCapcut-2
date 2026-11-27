@@ -1,44 +1,36 @@
 import { useState } from 'react';
 import { FileAudio, Folder, X, ChevronUp, ChevronDown, Wand2, UploadCloud } from 'lucide-react';
 import { useStore } from '../store';
-import { AutoAnimationSettings, AudioMixSettings, CaptionSettings, FolderRefs, GradeSettings, Project, AudioPart } from '../types';
+import { AudioMixSettings, CaptionSettings, FolderRefs, Project, AudioPart } from '../types';
 import { CAPTION_STYLES } from '../lib/captions';
-import { DEFAULT_AUTO_ANIM, DEFAULT_GRADE } from '../lib/fx';
+import { gradeDef } from '../lib/fx';
+import { DOC_STYLES, docStyle, applyDocStyle } from '../lib/docstyles';
+import { VIDEO_STYLES, applyVideoStyle } from '../lib/videostyles';
 import { DEFAULT_AUDIO_MIX } from '../lib/audiomix';
 import { genId, isAudioFile, isImageFile, isVideoFile, pickFolder, persistAudioPart, persistFolder } from '../lib/fs';
 import { Btn, Modal, Toggle, Select, pickFiles } from './ui';
 
-type Style = NonNullable<AutoAnimationSettings['style']>;
-
-const STYLES: { id: Style; name: string; desc: string; swatch: string }[] = [
-  { id: 'documentary', name: 'Documentary', desc: 'Calm Ken Burns, dissolves, serif captions', swatch: '#b08a5a' },
-  { id: 'true-crime', name: 'True Crime', desc: 'Dark moody grade, grain, film burns', swatch: '#283040' },
-  { id: 'ai-story', name: 'AI Story', desc: 'Teal & orange, zoom cuts, word pop', swatch: '#2a8a8f' },
-  { id: 'energetic', name: 'Energetic', desc: 'Golden grade, fast cuts, bold captions', swatch: '#d99a3c' },
-];
-
-/** Style → full setup (used when no recipe is chosen). */
-export function styleSetup(style: Style, captionStyle: string, captionsOn: boolean): Partial<Project> {
-  const grade: GradeSettings = { ...DEFAULT_GRADE };
+/** Documentary style → full setup for a new project (look + matching audio SFX). */
+export function styleSetup(styleId: string, captionStyle: string, captionsOn: boolean): Partial<Project> {
+  const d = docStyle(styleId) || DOC_STYLES[0];
+  const base = applyDocStyle({ grade: undefined, autoAnimation: undefined } as unknown as Project, d.id, { captions: false });
   const mix: AudioMixSettings = { ...DEFAULT_AUDIO_MIX, sfx: { ...DEFAULT_AUDIO_MIX.sfx } };
-  const anim: AutoAnimationSettings = { ...DEFAULT_AUTO_ANIM, enabled: true, style };
-  if (style === 'documentary') { grade.preset = 'vintage-film'; grade.intensity = 0.6; grade.vignette = true; grade.vignetteStrength = 0.3; anim.kenBurnsAmount = 0.08; anim.punchIn = false; }
-  if (style === 'true-crime') { grade.preset = 'dark-moody'; grade.grain = true; grade.vignette = true; mix.sfx.whoosh = true; mix.sfx.onCut = 'whoosh'; mix.sfx.reveal = true; mix.sfx.onTemplate = 'impact'; }
-  if (style === 'ai-story') { grade.preset = 'teal-orange'; grade.intensity = 0.8; mix.sfx.whoosh = true; anim.kenBurnsAmount = 0.12; }
-  if (style === 'energetic') { grade.preset = 'golden-hour'; mix.sfx.whoosh = true; mix.sfx.onCut = 'swoosh-fast'; mix.sfx.click = true; anim.kenBurnsAmount = 0.16; anim.transitionDuration = 0.3; }
+  if (d.group === 'True Crime') { mix.sfx.whoosh = true; mix.sfx.onCut = 'whoosh'; mix.sfx.reveal = true; mix.sfx.onTemplate = 'impact'; }
+  if (d.group === 'Retro') { mix.sfx.whoosh = true; mix.sfx.onCut = d.id === 'camcorder' ? 'shutter' : 'glitch'; }
+  if (d.group === 'Archive') { mix.sfx.reveal = true; mix.sfx.onTemplate = 'typewriter'; }
+  if (d.id === 'youtube-explainer' || d.id === 'cinematic-epic') { mix.sfx.whoosh = true; mix.sfx.onCut = 'swoosh-fast'; mix.sfx.click = true; }
   const captions: CaptionSettings = { enabled: captionsOn, styleId: captionStyle, animate: true };
-  return { grade, audioMix: mix, autoAnimation: anim, captions };
+  return { ...base, audioMix: mix, captions };
 }
-
-const DEFAULT_CAPTION: Record<Style, string> = { documentary: 'doc-serif', 'true-crime': 'karaoke', 'ai-story': 'word-pop', energetic: 'hormozi' };
 
 export function AutoEditWizard({ onClose, initialRecipe }: { onClose: () => void; initialRecipe?: string }) {
   const store = useStore();
   const [audio, setAudio] = useState<File[]>([]);
   const [media, setMedia] = useState<{ mode: 'native' | 'fallback'; handle?: FileSystemDirectoryHandle; files?: File[]; label: string } | null>(null);
   const [name, setName] = useState('');
-  const [style, setStyle] = useState<Style>('documentary');
-  const [capStyle, setCapStyle] = useState(DEFAULT_CAPTION.documentary);
+  const [style, setStyle] = useState<string>('history-channel');
+  const [pack, setPack] = useState<string>('documentary');
+  const [capStyle, setCapStyle] = useState(docStyle('history-channel')!.caption);
   const [capOn, setCapOn] = useState(true);
   const [recipe, setRecipe] = useState(initialRecipe || '');
   const [drag, setDrag] = useState(false);
@@ -83,7 +75,9 @@ export function AutoEditWizard({ onClose, initialRecipe }: { onClose: () => void
         }
       }
       await store.createProject(name.trim() || 'Auto edit', folders);
-      await store.updateProject(styleSetup(style, capStyle, capOn));
+      const setup = styleSetup(style, capStyle, capOn);
+      const vs = applyVideoStyle({ ...setup } as Project, pack, { templates: false, look: false, captions: false, sounds: true });
+      await store.updateProject({ ...setup, autoAnimation: vs.autoAnimation, audioMix: vs.audioMix });
       if (recipe) await store.applyRecipe(recipe);
       store.queueAutoBuild();
       onClose();
@@ -140,17 +134,19 @@ export function AutoEditWizard({ onClose, initialRecipe }: { onClose: () => void
         </div>
         <div className="p-5 space-y-4">
           <div>
-            <span className="nle-label">Style</span>
-            <div className="grid grid-cols-2 gap-2 mt-1.5">
-              {STYLES.map((s) => (
-                <button key={s.id} onClick={() => { setStyle(s.id); setCapStyle(DEFAULT_CAPTION[s.id]); }}
-                  className={`text-left rounded-lg border p-2.5 ${style === s.id ? 'border-accent bg-accent-soft' : 'border-ink-600 hover:border-ink-400'}`}>
-                  <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-sm" style={{ background: s.swatch }} /><span className="text-sm text-white font-medium">{s.name}</span></span>
-                  <span className="block text-2xs text-ink-400 mt-1">{s.desc}</span>
+            <span className="nle-label">Documentary style (images & videos)</span>
+            <div className="grid grid-cols-2 gap-1.5 mt-1.5 max-h-72 overflow-y-auto pr-1">
+              {DOC_STYLES.map((d) => (
+                <button key={d.id} onClick={() => { setStyle(d.id); setCapStyle(d.caption); }} title={d.desc}
+                  className={`text-left rounded-lg border px-2.5 py-2 ${style === d.id ? 'border-accent bg-accent-soft' : 'border-ink-600 hover:border-ink-400'}`}>
+                  <span className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: gradeDef(d.grade).swatch }} /><span className="text-xs text-white font-medium truncate">{d.name}</span></span>
+                  <span className="block text-2xs text-ink-400 mt-0.5 line-clamp-1">{d.desc}</span>
                 </button>
               ))}
             </div>
           </div>
+          <Select label="Video template style (animation & story)" value={pack} onChange={(v) => { setPack(v); const vs = VIDEO_STYLES.find((x) => x.id === v); if (vs) { setStyle(vs.look); setCapStyle(vs.caption); } }}
+            options={VIDEO_STYLES.map((v) => ({ value: v.id, label: `${v.name} — ${v.desc}` }))} />
           <Toggle checked={capOn} onChange={setCapOn} label="Captions" hint="From your voiceover's word timings" />
           {capOn && <Select label="Caption style" value={capStyle} onChange={setCapStyle} options={[...CAPTION_STYLES, ...(store.settings?.captionPresets || [])].map((c) => ({ value: c.id, label: c.name }))} />}
           {recipes.length > 0 && (

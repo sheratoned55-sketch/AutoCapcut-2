@@ -1,5 +1,7 @@
-import { useMemo } from 'react';
-import { Plus, Trash2, Wand2, Copy } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Plus, Trash2, Wand2, Copy, Play } from 'lucide-react';
+import { SFX_LIBRARY } from '../../lib/audiomix';
+import { previewSfx } from './InspectorTabs';
 import { useStore } from '../../store';
 import { Easing, TemplateInstance } from '../../types';
 import { TEMPLATES, templateDef, newTemplateInstance, drawTemplate } from '../../lib/templates';
@@ -34,9 +36,16 @@ export function TemplatePreview({ templateId, w = 192, h = 108 }: { templateId: 
 }
 
 export function TemplateGrid({ onPick }: { onPick: (id: string) => void }) {
+  const [g, setG] = useState<'All' | 'Base' | 'New' | 'Motion'>('All');
   return (
+    <>
+    <div className="flex flex-wrap gap-1 mb-2">
+      {(['All', 'Base', 'New', 'Motion'] as const).map((x) => (
+        <button key={x} onClick={() => setG(x)} className={`text-2xs px-2 py-0.5 rounded-full border ${g === x ? 'border-accent text-white bg-accent-soft' : 'border-ink-600 text-ink-300 hover:text-white'}`}>{x === 'New' ? 'Story' : x === 'Motion' ? 'Motion & Callouts' : x}</button>
+      ))}
+    </div>
     <div className="grid grid-cols-2 gap-2">
-      {TEMPLATES.map((d) => (
+      {TEMPLATES.filter((d) => g === 'All' || d.group === g).map((d) => (
         <button key={d.id} data-qa="tpl-add" onClick={() => onPick(d.id)} className="group text-left rounded-md border border-ink-600 hover:border-accent bg-ink-900 overflow-hidden">
           <TemplatePreview templateId={d.id} />
           <div className="flex items-center justify-between px-2 py-1.5">
@@ -46,6 +55,7 @@ export function TemplateGrid({ onPick }: { onPick: (id: string) => void }) {
         </button>
       ))}
     </div>
+    </>
   );
 }
 
@@ -98,6 +108,12 @@ export function TemplateTab({ selectedId, onSelect }: { selectedId?: string; onS
           <Slider label="Start" value={sel.start} min={0} max={Math.max(1, total)} step={0.1} format={fmtTime} onChange={(v) => patch({ start: v })} />
           <Slider label="Duration" value={sel.duration} min={1} max={20} step={0.1} format={(v) => `${v.toFixed(1)}s`} onChange={(v) => patch({ duration: v })} />
           <Slider label="Animation speed" value={sel.speed} min={0.25} max={3} step={0.05} format={(v) => `${v.toFixed(2)}×`} onChange={(v) => patch({ speed: v })} />
+          <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
+            <Select label="Sound" value={sel.sfx || 'auto'} onChange={(v) => patch({ sfx: v })}
+              options={[{ value: 'auto', label: 'Auto (matching sound)' }, { value: 'none', label: 'No sound' }, ...SFX_LIBRARY.map((x) => ({ value: x.id as string, label: `${x.cat} · ${x.name}` }))]} />
+            <button className="text-ink-300 hover:text-white pb-2" title="Preview sound" onClick={() => sel.sfx && sel.sfx !== 'auto' && sel.sfx !== 'none' && previewSfx(sel.sfx)}><Play size={13} /></button>
+          </div>
+          {!project.audioMix?.sfx?.smart && (sel.sfx || 'auto') === 'auto' && <p className="text-2xs text-ink-400">Turn on Audio → Auto sound design to hear matching template sounds.</p>}
           <Select label="Easing" value={sel.easing} onChange={(v) => patch({ easing: v as Easing })}
             options={[{ value: 'easeOut', label: 'Ease out (smooth)' }, { value: 'easeInOut', label: 'Ease in-out' }, { value: 'back', label: 'Back (overshoot)' }, { value: 'linear', label: 'Linear' }]} />
           <div className="flex gap-1.5">
@@ -125,7 +141,7 @@ export function TemplateTab({ selectedId, onSelect }: { selectedId?: string; onS
               </div>
             </Section>
           )}
-          <Section title="Templates · click to add at playhead">
+          <Section title={`Templates (${TEMPLATES.length}) · click to add at playhead`}>
             <TemplateGrid onPick={(id) => add(id)} />
           </Section>
         </>

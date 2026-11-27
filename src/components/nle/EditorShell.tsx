@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Undo2, Redo2, Download, Check, Loader2, Play, FolderOpen, Wand2, FileText, LayoutTemplate, Captions, Sparkles, Palette, AudioLines, PanelRightOpen, PanelRightClose, Terminal, X, CheckCircle2, AlertCircle, Circle, Languages } from 'lucide-react';
+import { ArrowLeft, Undo2, Redo2, Download, Check, Loader2, Play, FolderOpen, Wand2, FileText, LayoutTemplate, Captions, Sparkles, Palette, AudioLines, Clapperboard, PanelRightOpen, PanelRightClose, Terminal, X, CheckCircle2, AlertCircle, Circle, Languages } from 'lucide-react';
 import { useStore } from '../../store';
 import { ScriptTab, PipelinePanel, ExportOverlay, LogPanel } from '../EditorScreen';
 import { PlayheadProvider } from './playhead';
@@ -9,11 +9,13 @@ import { MediaBin } from './MediaBin';
 import { TemplateTab } from './TemplateTab';
 import { CaptionsTab } from './CaptionsTab';
 import { ColorTab, AnimationTab, AudioTab, ExportTab } from './InspectorTabs';
+import { StyleTab } from './StyleTab';
 import { Btn, IconBtn, useT } from '../ui';
 
-type Tab = 'script' | 'template' | 'captions' | 'animation' | 'color' | 'audio' | 'export';
+type Tab = 'script' | 'style' | 'template' | 'captions' | 'animation' | 'color' | 'audio' | 'export';
 const TABS: { id: Tab; label: string; Icon: typeof FileText }[] = [
   { id: 'script', label: 'Script', Icon: FileText },
+  { id: 'style', label: 'Style', Icon: Clapperboard },
   { id: 'template', label: 'Template', Icon: LayoutTemplate },
   { id: 'captions', label: 'Captions', Icon: Captions },
   { id: 'animation', label: 'Animation', Icon: Sparkles },
@@ -34,7 +36,7 @@ function EditorInner() {
   const store = useStore();
   const t = useT();
   const project = store.currentProject!;
-  const [tab, setTab] = useState<Tab>(project.processed || project.autoMedia || store.pendingAutoBuild ? 'captions' : 'script');
+  const [tab, setTab] = useState<Tab>(project.processed || project.autoMedia || store.pendingAutoBuild ? 'style' : 'script');
   const [wide, setWide] = useState(false);
   const [sel, setSel] = useState<TimelineSelection>({});
   const [timelineH, setTimelineH] = useState(250);
@@ -124,6 +126,7 @@ function EditorInner() {
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto">
             {tab === 'script' && <div className="nle-host"><ScriptTab /></div>}
+            {tab === 'style' && <StyleTab />}
             {tab === 'template' && <TemplateTab selectedId={sel.templateId} onSelect={(id) => setSel({ templateId: id })} />}
             {tab === 'captions' && <CaptionsTab />}
             {tab === 'animation' && <AnimationTab />}

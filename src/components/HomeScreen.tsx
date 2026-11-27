@@ -16,6 +16,17 @@ export function HomeScreen() {
   const [gallery, setGallery] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkAsk, setBulkAsk] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const togglePick = (id: string) => setPicked((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const deletePicked = async () => {
+    setDeleting(true);
+    try { for (const id of picked) await removeProject(id); } finally {
+      setDeleting(false); setBulkAsk(false); setPicked(new Set()); setSelectMode(false);
+    }
+  };
   const [q, setQ] = useState('');
   const listRef = useRef<HTMLDivElement | null>(null);
   const lang = store.settings?.uiLang || 'en';
@@ -49,7 +60,7 @@ export function HomeScreen() {
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Card primary icon={<Wand2 size={20} />} title={t('Create from Audio (Auto)')} desc="One-Click Auto Edit: drop your voiceover, get a finished edit." onClick={() => setWizard({})} />
           <Card icon={<FolderInput size={20} />} title={t('Create from My Media')} desc="Script + numbered images/videos, matched to your audio." onClick={() => setShowNew(true)} />
-          <Card icon={<LayoutTemplate size={20} />} title={t('Templates Gallery')} desc="18 documentary templates — hover to preview." onClick={() => setGallery(true)} />
+          <Card icon={<LayoutTemplate size={20} />} title={t('Templates Gallery')} desc="32 animated templates — story, documentary, motion & callouts. Hover to preview." onClick={() => setGallery(true)} />
           <Card icon={<FolderOpen size={20} />} title={t('My Projects')} desc={`${projects.length} project${projects.length === 1 ? '' : 's'} on this PC.`} onClick={() => listRef.current?.scrollIntoView({ behavior: 'smooth' })} />
         </section>
 
@@ -68,7 +79,18 @@ export function HomeScreen() {
 
         <section ref={listRef}>
           <div className="flex items-center justify-between mb-3 gap-3">
-            <h2 className="text-sm font-semibold text-white">{t('Recent')}</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-white">{t('Recent')}</h2>
+              {projects.length > 0 && (
+                <Btn size="sm" variant={selectMode ? 'subtle' : 'ghost'} onClick={() => { setSelectMode(!selectMode); setPicked(new Set()); }}>{selectMode ? 'Done' : 'Select'}</Btn>
+              )}
+              {selectMode && (
+                <>
+                  <Btn size="sm" onClick={() => setPicked(new Set(filtered.map((p) => p.id)))}>Select all</Btn>
+                  <Btn size="sm" variant="danger" disabled={!picked.size} onClick={() => setBulkAsk(true)}><Trash2 size={12} /> Delete {picked.size || ''}</Btn>
+                </>
+              )}
+            </div>
             <div className="relative w-64">
               <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
               <input className="nle-input pl-8" placeholder={`${t('Search')} projects`} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -82,7 +104,8 @@ export function HomeScreen() {
             ) : (
               <div className="rounded-xl border border-ink-700 overflow-hidden divide-y divide-ink-700">
                 {filtered.map((p) => (
-                  <div key={p.id} onClick={() => openProject(p.id)} className="group flex items-center gap-4 px-4 py-3 bg-ink-850 hover:bg-ink-800 cursor-pointer">
+                  <div key={p.id} data-qa="project-row" onClick={() => (selectMode ? togglePick(p.id) : openProject(p.id))} className={`group flex items-center gap-4 px-4 py-3 hover:bg-ink-800 cursor-pointer ${picked.has(p.id) ? 'bg-accent-soft' : 'bg-ink-850'}`}>
+                    {selectMode && <input type="checkbox" readOnly checked={picked.has(p.id)} className="accent-[#7c5cff] w-4 h-4 shrink-0" aria-label={`Select ${p.name}`} />}
                     <div className="w-9 h-9 rounded-md bg-ink-700 flex items-center justify-center shrink-0">{p.autoMedia ? <Wand2 size={15} className="text-accent" /> : <Film size={15} className="text-ink-300" />}</div>
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium text-white truncate">{p.name}</div>
@@ -95,7 +118,7 @@ export function HomeScreen() {
                       </div>
                     </div>
                     <span className="text-2xs text-ink-400 hidden sm:block">{new Date(p.updatedAt).toLocaleDateString()}</span>
-                    <IconBtn title={t('Delete')} onClick={() => setDeleteId(p.id)} className="opacity-0 group-hover:opacity-100"><Trash2 size={14} /></IconBtn>
+                    <IconBtn title={t('Delete')} onClick={() => setDeleteId(p.id)} className="opacity-60 group-hover:opacity-100 hover:!text-red-400"><Trash2 size={14} /></IconBtn>
                   </div>
                 ))}
               </div>
@@ -103,6 +126,12 @@ export function HomeScreen() {
         </section>
       </div>
 
+      {bulkAsk && (
+        <Modal title={`Delete ${picked.size} project${picked.size === 1 ? '' : 's'}?`} onClose={() => !deleting && setBulkAsk(false)}
+          footer={<><Btn onClick={() => setBulkAsk(false)} disabled={deleting}>{t('Cancel')}</Btn><Btn variant="danger" onClick={deletePicked} disabled={deleting}>{deleting ? 'Deleting…' : t('Delete')}</Btn></>}>
+          <p className="p-5 text-sm text-ink-300">This permanently deletes the selected projects and the media stored for them in the app (frees disk space). Your original files on disk are not touched.</p>
+        </Modal>
+      )}
       {deleteId && (
         <Modal title="Delete project?" onClose={() => setDeleteId(null)}
           footer={<><Btn onClick={() => setDeleteId(null)}>{t('Cancel')}</Btn><Btn variant="danger" onClick={() => { removeProject(deleteId); setDeleteId(null); }}>{t('Delete')}</Btn></>}>

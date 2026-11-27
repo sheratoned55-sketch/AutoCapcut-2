@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Music, Trash2, Play, Plus, Scissors, Undo2, Loader2, FolderOpen, Download, Save, ChevronDown, ChevronRight, Film } from 'lucide-react';
 import { useStore } from '../../store';
 import { AspectRatio, AudioMixSettings, AutoAnimationSettings, GradePresetId, GradeSettings, ImageFit, ResolutionPreset, VideoExportSettings } from '../../types';
-import { GRADES, DEFAULT_GRADE, DEFAULT_AUTO_ANIM, gradeFilter } from '../../lib/fx';
-import { DEFAULT_AUDIO_MIX, SFX_LIBRARY, synthSfx } from '../../lib/audiomix';
+import { GRADES, DEFAULT_GRADE, DEFAULT_AUTO_ANIM, gradeFilter, MOTION_STYLES } from '../../lib/fx';
+import { DEFAULT_AUDIO_MIX, SFX_LIBRARY, SFX_CATEGORIES, synthSfx } from '../../lib/audiomix';
+import { SOUND_FLAVORS, flavorForPack } from '../../lib/sounddesign';
+import { composeProject } from '../../lib/compose';
 import { RESOLUTIONS, frameDims, estimateExportBytes, formatBytes } from '../../lib/render';
 import { AnimationPanel, ExportPanel, useImageUrls } from '../EditorScreen';
 import { usePlayhead } from './playhead';
@@ -76,10 +78,12 @@ export function AnimationTab() {
         <div className={a.enabled ? 'space-y-2.5' : 'space-y-2.5 opacity-40 pointer-events-none'}>
           <Select label="Style" value={a.style || 'documentary'} onChange={(v) => set({ style: v as AutoAnimationSettings['style'] })}
             options={[{ value: 'documentary', label: 'Documentary (calm)' }, { value: 'true-crime', label: 'True crime (film burns)' }, { value: 'ai-story', label: 'AI story (zoom cuts)' }, { value: 'energetic', label: 'Energetic (fast)' }]} />
-          <Toggle checked={a.kenBurns} onChange={(v) => set({ kenBurns: v })} label="Ken Burns" hint="Alternating moves — never the same twice in a row" />
+          <Toggle checked={a.kenBurns} onChange={(v) => set({ kenBurns: v })} label="Camera motion" hint="Alternating moves — never the same twice in a row" />
+          <Select label="Motion style" value={a.motionStyle || 'documentary'} onChange={(v) => set({ motionStyle: v })}
+            options={MOTION_STYLES.map((m) => ({ value: m.id, label: `${m.name} — ${m.desc}` }))} />
           <Slider label="Move strength" value={a.kenBurnsAmount} min={0.03} max={0.25} step={0.005} onChange={(v) => set({ kenBurnsAmount: v })} disabled={!a.kenBurns} format={(v) => `${Math.round(v * 100)}%`} />
           <Toggle checked={a.punchIn} onChange={(v) => set({ punchIn: v })} label="Keyword punch-in" hint="Quick push-in on important words" />
-          <Select label="Transitions" value={a.transition} onChange={(v) => set({ transition: v as AutoAnimationSettings['transition'] })}
+          <Select label="Transitions" value={a.transition} onChange={(v) => set({ transition: v as AutoAnimationSettings['transition'], transitionSet: undefined })}
             options={[{ value: 'auto', label: 'Auto (by style)' }, { value: 'crossfade', label: 'Crossfade' }, { value: 'zoom-cut', label: 'Zoom cut' }, { value: 'film-burn', label: 'Film burn' }, { value: 'slide', label: 'Slide' }, { value: 'none', label: 'None' }]} />
           <Slider label="Transition duration" value={a.transitionDuration} min={0.15} max={1.5} step={0.05} onChange={(v) => set({ transitionDuration: v })} disabled={a.transition === 'none'} format={(v) => `${v.toFixed(2)}s`} />
         </div>
@@ -129,7 +133,10 @@ export function AudioTab() {
   const [busy, setBusy] = useState(false);
   const [lib, setLib] = useState<string>('impact');
   const removed = sil?.enabled ? sil.cuts.reduce((s, c) => s + (c.end - c.start), 0) : 0;
-  const sfxOpts = SFX_LIBRARY.map((s) => ({ value: s.id as string, label: s.name }));
+  const sfxOpts = SFX_LIBRARY.map((s) => ({ value: s.id as string, label: `${s.cat} · ${s.name}` }));
+  const soundCount = useMemo(() => (m.sfx.smart ? composeProject(project, store.settings?.captionPresets || []).sfx.length : 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [m.sfx.smart, m.sfx.flavor, project.templateInstances, project.transitions, project.autoAnimation, project.clips, project.audioMix?.sfxEvents]);
 
   return (
     <div>
@@ -167,7 +174,18 @@ export function AudioTab() {
         <Slider label="Duck strength" value={m.duckStrength} min={0} max={1} onChange={(v) => set({ duckStrength: v })} disabled={!m.duck} format={(v) => `${Math.round(v * 100)}%`} />
       </Section>
 
-      <Section title="Auto SFX (made in-app)">
+      <Section title="Auto sound design (made in-app)">
+        <Toggle checked={!!m.sfx.smart} onChange={(v) => setSfx({ smart: v, flavor: m.sfx.flavor || flavorForPack(project.autoAnimation?.pack) })} label="Auto sound design" hint="A matching sound for every transition, template animation and keyword — no sound files needed" />
+        {m.sfx.smart && (
+          <>
+            <Select label="Sound flavour" value={m.sfx.flavor || flavorForPack(project.autoAnimation?.pack)} onChange={(v) => setSfx({ flavor: v })} options={SOUND_FLAVORS.map((f) => ({ value: f.id, label: f.name }))} />
+            <p className="text-2xs text-emerald-400">{soundCount} sounds placed on the timeline (pink diamonds on the SFX track). Change a template's sound in its editor.</p>
+          </>
+        )}
+        <Slider label="SFX volume" value={m.sfx.volume} min={0} max={1} onChange={(v) => setSfx({ volume: v })} format={(v) => `${Math.round(v * 100)}%`} />
+      </Section>
+
+      {!m.sfx.smart && <Section title="Simple auto SFX">
         <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
           <Toggle checked={m.sfx.whoosh} onChange={(v) => setSfx({ whoosh: v })} label="On segment change" />
           <span />
@@ -182,18 +200,22 @@ export function AudioTab() {
           <Select value={m.sfx.onKeyword || 'click'} options={sfxOpts} onChange={(v) => setSfx({ onKeyword: v })} />
           <button className="text-ink-300 hover:text-white pb-2" title="Preview" onClick={() => previewSfx(m.sfx.onKeyword || 'click', m.sfx.volume)}><Play size={13} /></button>
         </div>
-        <Slider label="SFX volume" value={m.sfx.volume} min={0} max={1} onChange={(v) => setSfx({ volume: v })} format={(v) => `${Math.round(v * 100)}%`} />
-      </Section>
+      </Section>}
 
-      <Section title="Sound library">
-        <div className="grid grid-cols-2 gap-1">
-          {SFX_LIBRARY.map((s) => (
-            <button key={s.id} onClick={() => { setLib(s.id); previewSfx(s.id, m.sfx.volume); }}
-              className={`flex items-center gap-1.5 text-2xs rounded border px-2 py-1.5 ${lib === s.id ? 'border-accent bg-accent-soft text-white' : 'border-ink-600 text-ink-200 hover:border-ink-400'}`}>
-              <Play size={10} /> {s.name}
-            </button>
-          ))}
-        </div>
+      <Section title={`Sound library (${SFX_LIBRARY.length}) · click to hear`}>
+        {SFX_CATEGORIES.map((cat) => (
+          <div key={cat}>
+            <h5 className="text-2xs text-ink-400 mb-1">{cat}</h5>
+            <div className="grid grid-cols-2 gap-1">
+              {SFX_LIBRARY.filter((x) => x.cat === cat).map((s) => (
+                <button key={s.id} data-qa="sfx-lib" onClick={() => { setLib(s.id); previewSfx(s.id, m.sfx.volume); }}
+                  className={`flex items-center gap-1.5 text-2xs rounded border px-2 py-1.5 ${lib === s.id ? 'border-accent bg-accent-soft text-white' : 'border-ink-600 text-ink-200 hover:border-ink-400'}`}>
+                  <Play size={10} /> {s.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
         <Btn size="sm" variant="subtle" onClick={() => set({ sfxEvents: [...(m.sfxEvents || []), { id: crypto.randomUUID(), time: ph.get(), kind: lib }].sort((x, y) => x.time - y.time) })}>
           <Plus size={12} /> Add “{SFX_LIBRARY.find((s) => s.id === lib)?.name}” at playhead
         </Btn>

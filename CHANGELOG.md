@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.2.0
+
+**Sound effects — 31 sounds, all made in the app (no sound files)**
+- New: Swoosh Up, Wind Pass, Reverse Swell, Record Scratch, Bass Drop, Orchestral Stinger, Thunder, Tension Drone, Clock Tick-Tock, Pop, Bubble Pop, Sparkle, Data Beep, Cash Register, Keyboard Typing, Page Turn, Marker Scribble — grouped as Transitions, Impacts, Tension, Text & UI, Foley.
+- **Auto sound design:** a matching sound for every transition, every template animation beat (shutter clicks on photo drops, typing on documents, ding on fact boxes, cash register on money counters…), keyword pops and hard cuts — timed to the exact frame, never stacked, sitting under the voice.
+- 9 sound flavours (Documentary, Storytelling, Trailer, Viral, True Crime, News, Explainer, Dreamy, Retro); each video template style switches on its own flavour. Per-template sound override (auto / none / any sound).
+
+**Animation templates — 32 (14 new “Motion & Callouts”)**
+- Subscribe Reminder, Kinetic Text, Quote Card, Countdown Number, Number Counter, Map Pin Drop, Arrow Callout, Zoom Spotlight, Split Screen ×3, Breaking News Bar, Pinned Polaroid, Typewriter Title, Glitch Title, Highlighted Quote.
+- Video template styles now use them automatically (Viral: kinetic hook + subscribe; Explainer: number counter; News: breaking-news bar; True Crime: pinned polaroid + spotlight; History: map pin + quote; Storytelling: typewriter intro; Mystery: glitch intro…).
+
+## 2.1.0
+
+**Fixes**
+- Old projects can be deleted again: the trash button no longer opens the project. New **Select → Delete** on Home removes several projects at once and frees their stored media.
+
+**Video template styles (animation & story) — 12 packs**
+- Documentary, Storytelling, Cinematic Trailer, Shorts / Viral, True Crime Investigation, News Report, Explainer, History Lesson, Mystery / Suspense, Memories Slideshow, Dreamy Story, Handheld Vlog.
+- Each sets its own camera-motion engine (10 engines: documentary Ken Burns, storytelling reveal, cinematic roll, viral zoom-pop, handheld sway, slideshow pans, news slide-in, dreamy float, trailer push, explainer pop), transitions, punch-ins and captions, and places story templates on your segments (intro, chapter cards, location labels, fact boxes, timeline, newspaper, case file, outro) — all editable, never overlapping, removable in one click.
+
+**Documentary looks — 21 one-click styles for every image and video**
+- Archive (1900s Silent Film, WWII Newsreel, National Archives, Old Photo Album, Projector Room, Damaged Film), True Crime (Netflix-style, CCTV, Evidence Files, Horror, Film Noir), Cinematic (History Channel, Cinematic Epic, Nature, Dreamy AI Story), Retro (VHS 90s, Super 8, Camcorder REC, Old TV), Clean (Modern, YouTube Explainer).
+- New film & camera effects with sliders: scratches, dust, projector flicker, gate weave, light leaks, burnt edges, dreamy glow, VHS tape, cinema bars, frames (film strip, polaroid, old TV, rounded) and stamps (VHS date, CCTV, camcorder REC, archive) with editable text.
+- Wizard: pick a video template style + documentary look when creating.
+
+Styles only change the look and motion — segments, timing and media are never touched (verified by tests).
+
 ## 2.0.0
 
 A full standalone video editor — no CapCut needed. The segment, timing, audio decoding, transcription and image-matching logic is unchanged (one bug fix noted below).

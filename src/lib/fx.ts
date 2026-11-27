@@ -1,7 +1,7 @@
 // Colour grading, film grain, vignette, auto Ken Burns and keyword punch-ins.
 // Everything here is a pure function of (time, clip) so the live preview and
 // the MP4 export produce identical frames.
-import { GradePresetId, GradeSettings, AutoAnimationSettings } from '../types';
+import { GradePresetId, GradeSettings, AutoAnimationSettings, MotionStyleId } from '../types';
 import { FrameTransform, IDENTITY } from './animations';
 import { rng } from './text';
 
@@ -238,4 +238,69 @@ export function punchScale(time: number, punchTimes: number[]): number {
   if (dt > 0.7) return 1;
   if (dt < 0.12) return 1 + 0.06 * (dt / 0.12);
   return 1 + 0.06 * (1 - easeInOut((dt - 0.12) / 0.58));
+}
+
+// ─── Motion engines (video template styles) ─────────────────────
+
+export const MOTION_STYLES: { id: MotionStyleId; name: string; desc: string }[] = [
+  { id: 'documentary', name: 'Documentary', desc: 'Alternating Ken Burns zooms & pans' },
+  { id: 'storytelling', name: 'Storytelling', desc: 'Soft reveal, slow push & gentle drift' },
+  { id: 'cinematic', name: 'Cinematic', desc: 'Slow push-in with a subtle camera roll' },
+  { id: 'viral', name: 'Shorts / Viral', desc: 'Punchy zoom-pop on every cut, fast zoom' },
+  { id: 'handheld', name: 'Handheld', desc: 'Organic camera sway, like it was filmed' },
+  { id: 'slideshow', name: 'Slideshow', desc: 'Smooth side-to-side pans only' },
+  { id: 'news', name: 'News Report', desc: 'Quick slide-in, then steady' },
+  { id: 'dreamy', name: 'Dreamy', desc: 'Floating, breathing motion' },
+  { id: 'trailer', name: 'Trailer', desc: 'Aggressive push-ins that build tension' },
+  { id: 'explainer', name: 'Explainer', desc: 'Bouncy pop-in, then hold' },
+];
+
+const easeOutBack = (t: number) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+
+/** Camera motion for clip `idx` at `localT` seconds into a clip of `dur` seconds. */
+export function motionTransform(style: MotionStyleId, move: number, idx: number, localT: number, dur: number, amount: number): FrameTransform {
+  const a = amount;
+  const p = Math.max(0, Math.min(1, dur > 0 ? localT / dur : 0));
+  const e = easeInOut(p);
+  const dir = idx % 2 === 0 ? 1 : -1;
+  switch (style) {
+    case 'storytelling': {
+      const reveal = localT < 0.8 ? 0.06 * (1 - easeOut(localT / 0.8)) : 0; // soft settle from slightly zoomed
+      return { ...IDENTITY, scale: 1.03 + a * 0.7 * e + reveal, translateX: dir * a * 0.18 * Math.sin(p * Math.PI * 0.9), translateY: -a * 0.08 * e };
+    }
+    case 'cinematic':
+      return { ...IDENTITY, scale: 1.02 + a * 0.9 * e, rotate: dir * 0.012 * a * 5 * (e - 0.5), translateY: a * 0.06 * (0.5 - e) };
+    case 'viral': {
+      const pop = localT < 0.28 ? 0.22 * (1 - easeOut(localT / 0.28)) : 0;
+      const shake = localT < 0.3 ? Math.sin(localT * 90) * 0.004 * (1 - localT / 0.3) : 0;
+      return { ...IDENTITY, scale: 1 + pop + a * 1.4 * p, translateX: shake, translateY: shake * 0.6 };
+    }
+    case 'handheld': {
+      const t = localT + idx * 3.1;
+      return { ...IDENTITY, scale: 1.06 + a * 0.2 * e,
+        translateX: a * 0.08 * (Math.sin(t * 1.3) * 0.6 + Math.sin(t * 2.9) * 0.3 + Math.sin(t * 6.1) * 0.1),
+        translateY: a * 0.06 * (Math.cos(t * 1.1) * 0.6 + Math.sin(t * 3.7) * 0.3),
+        rotate: a * 0.03 * Math.sin(t * 0.9) };
+    }
+    case 'slideshow':
+      return { ...IDENTITY, scale: 1 + a, translateX: dir * (a / 2) * (1 - 2 * e) * 0.9 };
+    case 'news': {
+      const s = localT < 0.35 ? 1 - easeOut(localT / 0.35) : 0;
+      return { ...IDENTITY, scale: 1.02 + a * 0.3 * e, translateX: dir * 0.3 * s };
+    }
+    case 'dreamy': {
+      const t = localT + idx * 2.3;
+      return { ...IDENTITY, scale: 1.06 + 0.025 * Math.sin(t * 0.8) + a * 0.3 * e,
+        translateX: a * 0.12 * Math.sin(t * 0.45), translateY: a * 0.08 * Math.cos(t * 0.37), rotate: 0.006 * Math.sin(t * 0.5) };
+    }
+    case 'trailer':
+      return { ...IDENTITY, scale: 1 + a * 2.2 * Math.pow(p, 0.7), translateY: -a * 0.05 * p };
+    case 'explainer': {
+      const s = localT < 0.4 ? 0.85 + 0.15 * easeOutBack(localT / 0.4) : 1;
+      return { ...IDENTITY, scale: s * (1 + a * 0.25 * e) };
+    }
+    default:
+      return kenBurnsTransform(move, localT, dur, a);
+  }
 }

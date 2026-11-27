@@ -91,21 +91,47 @@ export class TimeRemap {
 // ─── SFX synthesis — every sound is generated in-app (no sample files) ───
 
 export const SFX_LIBRARY = [
-  { id: 'whoosh', name: 'Whoosh' },
-  { id: 'swoosh-fast', name: 'Fast Swoosh' },
-  { id: 'reveal', name: 'Shimmer Reveal' },
-  { id: 'click', name: 'Click' },
-  { id: 'impact', name: 'Cinematic Impact' },
-  { id: 'boom', name: 'Deep Boom' },
-  { id: 'riser', name: 'Tension Riser' },
-  { id: 'shutter', name: 'Camera Shutter' },
-  { id: 'typewriter', name: 'Typewriter Key' },
-  { id: 'heartbeat', name: 'Heartbeat' },
-  { id: 'glitch', name: 'Glitch' },
-  { id: 'ding', name: 'Ding' },
-  { id: 'paper', name: 'Paper Rustle' },
-  { id: 'drum', name: 'Drum Hit' },
+  // Transitions
+  { id: 'whoosh', name: 'Whoosh', cat: 'Transitions' },
+  { id: 'swoosh-fast', name: 'Fast Swoosh', cat: 'Transitions' },
+  { id: 'swoosh-up', name: 'Swoosh Up', cat: 'Transitions' },
+  { id: 'wind', name: 'Wind Pass', cat: 'Transitions' },
+  { id: 'swell', name: 'Reverse Swell', cat: 'Transitions' },
+  { id: 'glitch', name: 'Glitch', cat: 'Transitions' },
+  { id: 'record-scratch', name: 'Record Scratch', cat: 'Transitions' },
+  // Impacts & tension
+  { id: 'impact', name: 'Cinematic Impact', cat: 'Impacts' },
+  { id: 'boom', name: 'Deep Boom', cat: 'Impacts' },
+  { id: 'bass-drop', name: 'Bass Drop', cat: 'Impacts' },
+  { id: 'stinger', name: 'Orchestral Stinger', cat: 'Impacts' },
+  { id: 'drum', name: 'Drum Hit', cat: 'Impacts' },
+  { id: 'thunder', name: 'Thunder', cat: 'Impacts' },
+  { id: 'riser', name: 'Tension Riser', cat: 'Tension' },
+  { id: 'tension-drone', name: 'Tension Drone', cat: 'Tension' },
+  { id: 'heartbeat', name: 'Heartbeat', cat: 'Tension' },
+  { id: 'clock-tick', name: 'Clock Tick-Tock', cat: 'Tension' },
+  // Text & UI
+  { id: 'click', name: 'Click', cat: 'Text & UI' },
+  { id: 'pop', name: 'Pop', cat: 'Text & UI' },
+  { id: 'bubble', name: 'Bubble Pop', cat: 'Text & UI' },
+  { id: 'ding', name: 'Ding', cat: 'Text & UI' },
+  { id: 'reveal', name: 'Shimmer Reveal', cat: 'Text & UI' },
+  { id: 'sparkle', name: 'Sparkle', cat: 'Text & UI' },
+  { id: 'beep', name: 'Data Beep', cat: 'Text & UI' },
+  { id: 'cash', name: 'Cash Register', cat: 'Text & UI' },
+  // Foley
+  { id: 'typewriter', name: 'Typewriter Key', cat: 'Foley' },
+  { id: 'keyboard', name: 'Keyboard Typing', cat: 'Foley' },
+  { id: 'shutter', name: 'Camera Shutter', cat: 'Foley' },
+  { id: 'paper', name: 'Paper Rustle', cat: 'Foley' },
+  { id: 'page-turn', name: 'Page Turn', cat: 'Foley' },
+  { id: 'marker', name: 'Marker Scribble', cat: 'Foley' },
 ] as const;
+export const SFX_CATEGORIES = ['Transitions', 'Impacts', 'Tension', 'Text & UI', 'Foley'] as const;
+/** Seconds of pre-roll so the sound's peak lands on the event. */
+export const SFX_LEAD: Record<string, number> = { whoosh: 0.18, 'swoosh-fast': 0.12, 'swoosh-up': 0.3, wind: 0.6, swell: 1.4, riser: 2.3, 'tension-drone': 0.2 };
+/** Relative loudness so every sound sits right under the voice. */
+const SFX_GAIN: Record<string, number> = { 'tension-drone': 0.5, wind: 0.6, thunder: 0.8, heartbeat: 0.9, keyboard: 0.7, 'clock-tick': 0.7, sparkle: 0.7, marker: 0.6, beep: 0.5, click: 0.8 };
 export type SfxKind = (typeof SFX_LIBRARY)[number]['id'];
 
 const sfxCache = new Map<string, Float32Array>();
@@ -118,7 +144,8 @@ export function synthSfx(kind: SfxKind | string, sr: number): Float32Array {
   // normalise peak to 0.8 so every sound sits at a similar level
   let peak = 0;
   for (let i = 0; i < out.length; i++) peak = Math.max(peak, Math.abs(out[i]));
-  if (peak > 0) for (let i = 0; i < out.length; i++) out[i] *= 0.8 / peak;
+  const target = 0.8 * (SFX_GAIN[kind] ?? 1);
+  if (peak > 0) for (let i = 0; i < out.length; i++) out[i] *= target / peak;
   sfxCache.set(key, out);
   return out;
 }
@@ -224,6 +251,153 @@ function synth(kind: string, sr: number): Float32Array {
       }
       return out;
     }
+    case 'pop': case 'bubble': {
+      const out = buf(kind === 'pop' ? 0.09 : 0.14);
+      let ph = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr, p = i / out.length;
+        const f = kind === 'pop' ? 900 - 600 * p : 300 + 1100 * Math.pow(p, 0.6);
+        ph += (TAU * f) / sr;
+        out[i] = Math.sin(ph) * Math.exp(-t * (kind === 'pop' ? 45 : 22)) * Math.min(1, t / 0.002);
+      }
+      return out;
+    }
+    case 'swoosh-up': case 'wind': case 'swell': {
+      const len = kind === 'wind' ? 2.2 : kind === 'swell' ? 1.5 : 0.5;
+      const out = buf(len);
+      let lp = 0, bp = 0;
+      for (let i = 0; i < out.length; i++) {
+        const p = i / out.length;
+        const env = kind === 'swell' ? Math.pow(p, 2.5) * (p > 0.97 ? (1 - p) / 0.03 : 1)
+          : kind === 'wind' ? Math.sin(Math.PI * p) ** 1.5 * (0.7 + 0.3 * Math.sin(p * 17))
+          : Math.pow(Math.sin(Math.PI * Math.min(1, p * 1.1)), 2) * (0.4 + 0.6 * p);
+        const fc = kind === 'wind' ? 400 + 900 * Math.sin(p * 9) ** 2 : kind === 'swell' ? 1500 + 6000 * p : 300 + 6000 * p * p;
+        const a = Math.min(0.99, (TAU * fc) / sr);
+        lp += a * ((r() * 2 - 1) - lp); bp += a * (lp - bp);
+        out[i] = (kind === 'swell' ? lp : lp - bp) * env;
+      }
+      return out;
+    }
+    case 'cash': {
+      const out = buf(1.1);
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        const bell = (Math.sin(TAU * 2500 * t) * 0.5 + Math.sin(TAU * 3740 * t) * 0.3 + Math.sin(TAU * 5020 * t) * 0.15) * Math.exp(-t * 3.5) * (t > 0.12 ? 1 : 0);
+        const coins = (r() * 2 - 1) * Math.exp(-t * 9) * (r() < 0.08 ? 1.6 : 0.4) * (t < 0.4 ? 1 : 0);
+        const drawer = t < 0.1 ? (r() * 2 - 1) * (1 - t / 0.1) * 0.6 : 0;
+        out[i] = bell + coins * 0.5 + drawer;
+      }
+      return out;
+    }
+    case 'page-turn': {
+      const out = buf(0.55);
+      let hp = 0, prev = 0;
+      for (let i = 0; i < out.length; i++) {
+        const p = i / out.length;
+        const n = r() * 2 - 1; hp = 0.85 * (hp + n - prev); prev = n;
+        out[i] = hp * (Math.exp(-Math.pow((p - 0.25) / 0.12, 2)) + 0.7 * Math.exp(-Math.pow((p - 0.65) / 0.1, 2)));
+      }
+      return out;
+    }
+    case 'record-scratch': {
+      const out = buf(0.6);
+      let ph = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        const speed = Math.sin(TAU * 3.2 * t) * (1 - t / 0.6);
+        ph += (TAU * (200 + 900 * Math.abs(speed))) / sr;
+        out[i] = (((ph / TAU) % 1) * 2 - 1) * 0.5 * Math.abs(speed) + (r() * 2 - 1) * 0.3 * Math.abs(speed);
+      }
+      return out;
+    }
+    case 'bass-drop': {
+      const out = buf(1.4);
+      let ph = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        ph += (TAU * (130 * Math.exp(-t * 1.6) + 32)) / sr;
+        out[i] = Math.tanh(Math.sin(ph) * 2.2) * Math.exp(-t * 1.2) * Math.min(1, t / 0.01);
+      }
+      return out;
+    }
+    case 'stinger': {
+      const out = buf(1.6);
+      const notes = [220, 261.6, 329.6, 440, 523.2];
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        let v = 0;
+        for (const f of notes) for (let h = 1; h <= 4; h++) v += Math.sin(TAU * f * h * t + h) / (h * h);
+        const env = Math.min(1, t / 0.008) * Math.exp(-t * 2.4);
+        const boom = Math.sin(TAU * 55 * t) * Math.exp(-t * 4);
+        out[i] = Math.tanh((v * 0.25 * env + boom * 0.8 + (t < 0.05 ? (r() * 2 - 1) * (1 - t / 0.05) : 0)) * 1.3);
+      }
+      return out;
+    }
+    case 'clock-tick': {
+      const out = buf(1.0);
+      const tick = (t: number, f: number) => (t < 0 ? 0 : Math.sin(TAU * f * t) * Math.exp(-t * 300) + (r() * 2 - 1) * Math.exp(-t * 600) * 0.4);
+      for (let i = 0; i < out.length; i++) { const t = i / sr; out[i] = tick(t, 4200) + tick(t - 0.5, 2800); }
+      return out;
+    }
+    case 'sparkle': {
+      const out = buf(1.2);
+      const blips = Array.from({ length: 14 }, () => ({ at: r() * 0.8, f: 3000 + r() * 5000 }));
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        let v = 0;
+        for (const b of blips) if (t >= b.at) v += Math.sin(TAU * b.f * (t - b.at)) * Math.exp(-(t - b.at) * 18);
+        out[i] = v * (1 - t / 1.2);
+      }
+      return out;
+    }
+    case 'thunder': {
+      const out = buf(3.2);
+      let lp = 0, lp2 = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        lp += 0.02 * ((r() * 2 - 1) - lp); lp2 += 0.05 * (lp - lp2);
+        const crack = t < 0.15 ? (r() * 2 - 1) * (1 - t / 0.15) * 0.6 : 0;
+        const env = Math.min(1, t / 0.05) * Math.exp(-t * 0.9) * (0.6 + 0.4 * Math.sin(t * 7) ** 2);
+        out[i] = lp2 * 8 * env + crack;
+      }
+      return out;
+    }
+    case 'beep': {
+      const out = buf(0.3);
+      for (let i = 0; i < out.length; i++) { const t = i / sr; out[i] = Math.sin(TAU * 1000 * t) * (t < 0.12 || (t > 0.17 && t < 0.29) ? 1 : 0) * 0.8; }
+      return out;
+    }
+    case 'keyboard': {
+      const out = buf(1.2);
+      let at = 0.02;
+      while (at < 1.1) {
+        const a = Math.floor(at * sr);
+        for (let k = 0; k < sr * 0.04 && a + k < out.length; k++) { const t = k / sr; out[a + k] += ((r() * 2 - 1) * 0.6 + Math.sin(TAU * 2600 * t) * 0.3) * Math.exp(-t * 160); }
+        at += 0.07 + r() * 0.09;
+      }
+      return out;
+    }
+    case 'marker': {
+      const out = buf(0.7);
+      let bp = 0, lp = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        lp += 0.3 * ((r() * 2 - 1) - lp); bp += 0.3 * (lp - bp);
+        out[i] = (lp - bp) * (0.5 + 0.5 * Math.sin(TAU * 11 * t) ** 2) * Math.sin(Math.PI * t / 0.7);
+      }
+      return out;
+    }
+    case 'tension-drone': {
+      const out = buf(4);
+      let lp = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr, p = t / 4;
+        lp += 0.01 * ((r() * 2 - 1) - lp);
+        const v = Math.sin(TAU * 55 * t) + Math.sin(TAU * 58.3 * t) * 0.8 + Math.sin(TAU * 82.4 * t + Math.sin(t)) * 0.5 + lp * 3;
+        out[i] = v * Math.sin(Math.PI * p) ** 0.8 * 0.5;
+      }
+      return out;
+    }
     case 'swoosh-fast': case 'whoosh':
     default: {
       const len = kind === 'swoosh-fast' ? 0.28 : 0.55;
@@ -312,7 +486,7 @@ export class AudioMixer {
     this.totalSamples = Math.round(inp.remap.outDuration * sr);
     for (const e of inp.sfx) {
       if (!this.sfxBufs.has(e.kind)) this.sfxBufs.set(e.kind, synthSfx(e.kind, sr));
-      const lead = e.kind === 'whoosh' || e.kind === 'swoosh-fast' ? 0.18 : e.kind === 'riser' ? 2.3 : 0;
+      const lead = SFX_LEAD[e.kind] ?? 0;
       this.sfxOut.push({ start: Math.round((inp.remap.srcToOut(e.time) - lead) * sr), buf: this.sfxBufs.get(e.kind)! });
     }
     this.sfxOut.sort((a, b) => a.start - b.start);
