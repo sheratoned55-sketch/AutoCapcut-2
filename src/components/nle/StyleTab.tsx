@@ -108,6 +108,8 @@ function VideoStyleSection({ src }: { src: { img: CanvasImageSource; w: number; 
   const [look, setLook] = useState(true);
   const [caps, setCaps] = useState(true);
   const [snd, setSnd] = useState(true);
+  const [vg, setVg] = useState('All');
+  const vGroups = ['All', ...Array.from(new Set(VIDEO_STYLES.map((v) => v.group || 'Other')))];
   const active = project.autoAnimation?.enabled ? project.autoAnimation?.pack : undefined;
   const autoT = (project.templateInstances || []).filter((t) => t.auto);
   return (
@@ -117,8 +119,15 @@ function VideoStyleSection({ src }: { src: { img: CanvasImageSource; w: number; 
       <Toggle checked={look} onChange={setLook} label="Use matching documentary look" />
       <Toggle checked={caps} onChange={setCaps} label="Use matching captions" />
       <Toggle checked={snd} onChange={setSnd} label="Add matching sound effects" hint="Auto sound design with this style's flavour (whooshes, impacts, pops…)" />
+      <div className="flex flex-wrap gap-1">
+        {vGroups.map((x) => (
+          <button key={x} onClick={() => setVg(x)} className={`text-2xs px-2 py-0.5 rounded-full border ${vg === x ? 'border-accent text-white bg-accent-soft' : 'border-ink-600 text-ink-300 hover:text-white'}`}>
+            {x}{x !== 'All' ? ` ${VIDEO_STYLES.filter((v) => (v.group || 'Other') === x).length}` : ` ${VIDEO_STYLES.length}`}
+          </button>
+        ))}
+      </div>
       <div className="grid grid-cols-2 gap-1.5">
-        {VIDEO_STYLES.map((v) => (
+        {VIDEO_STYLES.filter((v) => vg === 'All' || (v.group || 'Other') === vg).map((v) => (
           <PackTile key={v.id} v={v} src={src} active={active === v.id}
             onApply={() => store.updateProject(applyVideoStyle(project, v.id, { templates: tpl && project.processed, look, captions: caps, sounds: snd }))} />
         ))}

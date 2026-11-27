@@ -4,6 +4,7 @@
 // the visual happens, so preview and export stay in sync.
 import { Clip, ClipTransition, TemplateInstance } from '../types';
 import type { SfxEvent } from './audiomix';
+import { templateDef } from './templates';
 
 export const SOUND_FLAVORS = [
   { id: 'documentary', name: 'Documentary (subtle)' },
@@ -20,17 +21,17 @@ export type SoundFlavor = (typeof SOUND_FLAVORS)[number]['id'];
 
 /** Map a video template style id to its sound flavour. */
 export function flavorForPack(pack?: string): SoundFlavor {
-  switch (pack) {
-    case 'trailer': case 'mystery': return pack === 'mystery' ? 'true-crime' : 'trailer';
-    case 'viral': return 'viral';
-    case 'true-crime': return 'true-crime';
-    case 'news': return 'news';
-    case 'explainer': return 'explainer';
-    case 'dreamy': case 'memories': return 'dreamy';
-    case 'vlog': return 'retro';
-    case 'storytelling': return 'storytelling';
-    default: return 'documentary';
-  }
+  const map: Record<string, SoundFlavor> = {
+    trailer: 'trailer', motivational: 'trailer',
+    mystery: 'true-crime', 'true-crime': 'true-crime', 'horror-story': 'true-crime', 'netflix-doc': 'true-crime',
+    viral: 'viral', 'high-energy': 'viral', podcast: 'viral', sports: 'viral', 'top-list': 'viral',
+    news: 'news', corporate: 'news',
+    explainer: 'explainer', product: 'explainer', finance: 'explainer',
+    dreamy: 'dreamy', memories: 'dreamy', lofi: 'dreamy', 'cinematic-memories': 'dreamy',
+    vlog: 'retro', gaming: 'retro',
+    storytelling: 'storytelling', travel: 'storytelling', 'video-essay': 'storytelling',
+  };
+  return (pack && map[pack]) || 'documentary';
 }
 
 function transitionSound(id: string, f: SoundFlavor, n: number): string | null {
@@ -84,7 +85,31 @@ function templateBeats(inst: TemplateInstance, f: SoundFlavor): [number, string]
     case 'typewriter-title': return [[0, 'keyboard'], ...((inst.texts?.title || '').length > 14 ? [[1.15, 'keyboard'] as [number, string]] : [])];
     case 'glitch-title': return [[0, 'glitch']];
     case 'highlight-text': return [[0.6, 'marker']];
-    default: return [];
+    case 'no-chat': return Array.from({ length: Math.min(5, (inst.texts?.text || '').split('|').filter((x) => x.trim()).length) }, (_, k) => [k * 0.7, 'bubble'] as [number, string]);
+    case 'no-handwritten': case 'no-letter': return [[0, 'paper'], [0.4, 'marker']];
+    case 'no-redacted': return [[0, 'paper'], [0.8, 'marker']];
+    case 'co-cross': case 'co-check': case 'co-marker': return [[0, 'marker']];
+    case 'co-magnify': return [[0, 'swoosh-up']];
+    case 'da-calendar': return [[0, 'page-turn']];
+    case 'da-clock': return [[0, 'clock-tick']];
+    case 'so-like': return [[0, 'pop'], [1.2, 'click']];
+    case 'so-bell': return [[0, 'ding']];
+    case 'pl-coords': case 'pl-time': return [[0, 'beep']];
+    case 'ti-neon': return [[0.3, 'glitch']];
+    case 'ti-zoom': return [[0, 'swoosh-up'], [0.65, big]];
+    default: {
+      // family defaults for the parametric templates
+      switch (templateDef(inst.templateId)?.group) {
+        case 'Lower Thirds': return [[0, 'swoosh-fast']];
+        case 'Titles': return [[0, f === 'documentary' || f === 'storytelling' ? 'swell' : big]];
+        case 'Callouts': return [[0, 'pop']];
+        case 'Social & CTA': return [[0, 'pop']];
+        case 'Data & Info': return [[0, 'swoosh-up'], [1.4, 'ding']];
+        case 'Notes & Chats': return [[0, 'paper']];
+        case 'Location & Time': return [[0, 'whoosh']];
+        default: return [];
+      }
+    }
   }
 }
 

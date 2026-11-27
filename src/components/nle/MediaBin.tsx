@@ -3,6 +3,7 @@ import { Search, Plus, RefreshCw, Trash2, Upload, AlertTriangle, Film as FilmIco
 import { useStore } from '../../store';
 import { parseMediaName } from '../../lib/matching';
 import { VISUAL_DESIGNS } from '../../lib/visuals';
+import { ACCEPT_MEDIA } from '../../lib/convert';
 import { useImageUrls } from '../EditorScreen';
 import { usePlayhead } from './playhead';
 import { Btn, IconBtn, pickFiles, useT } from '../ui';
@@ -22,6 +23,9 @@ export function MediaBin({ selectedMediaId, onSelectMedia }: { selectedMediaId?:
   const [busySeg, setBusySeg] = useState<number | null>(null);
   const [selSeg, setSelSeg] = useState<number | null>(null);
   const [customQ, setCustomQ] = useState('');
+  const [dropSeg, setDropSeg] = useState<number | null>(null);
+  const [binDrop, setBinDrop] = useState(false);
+  const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types || []).includes('Files');
   const imageUrls = useImageUrls(project, project.clips);
 
   const segs = useMemo(() => {
@@ -44,9 +48,13 @@ export function MediaBin({ selectedMediaId, onSelectMedia }: { selectedMediaId?:
   };
 
   // "Add media": numbered files go to their segment; others to the selected segment.
-  const addMedia = async () => {
-    const files = await pickFiles('image/*,video/*');
+  const addMedia = async () => assignFiles(await pickFiles(ACCEPT_MEDIA));
+  const assignFiles = async (files: File[]) => {
     if (!files.length) return;
+    setBusySeg(-2);
+    try { await assignInner(files); } finally { setBusySeg(null); }
+  };
+  const assignInner = async (files: File[]) => {
     const byNum = new Map<number, File[]>();
     const loose: File[] = [];
     for (const f of files) {
@@ -55,14 +63,17 @@ export function MediaBin({ selectedMediaId, onSelectMedia }: { selectedMediaId?:
       else loose.push(f);
     }
     if (loose.length && selSeg) byNum.set(selSeg, [...(byNum.get(selSeg) || []), ...loose]);
-    else if (loose.length) store.addLog(`${loose.length} file(s) not numbered — select a segment first, then Add media.`, 'warn');
-    for (const [seg, fs] of byNum) await store.setSegmentOwnMedia(seg, fs);
+    else if (loose.length) store.addLog(`${loose.length} file(s) not numbered — select a segment first, or drop them onto a segment.`, 'warn');
+    for (const [seg, fs] of byNum) await store.setSegmentOwnMedia(seg, fs, 'append');
   };
 
   const segStart = (idx: number) => project.segments.find((s) => s.index === idx)?.startTime ?? 0;
 
   return (
-    <div className="h-full flex flex-col min-h-0 bg-ink-850">
+    <div className={`h-full flex flex-col min-h-0 bg-ink-850 ${binDrop ? 'ring-2 ring-inset ring-accent' : ''}`}
+      onDragOver={(e) => { if (hasFiles(e)) { e.preventDefault(); setBinDrop(true); } }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setBinDrop(false); }}
+      onDrop={(e) => { if (!hasFiles(e)) return; e.preventDefault(); setBinDrop(false); assignFiles(Array.from(e.dataTransfer.files)); }}>
       <div className="flex items-center justify-between px-3 h-9 border-b border-ink-700 shrink-0">
         <span className="nle-label">{t('Media')}</span>
         <div className="flex items-center gap-0.5">
@@ -98,9 +109,17 @@ export function MediaBin({ selectedMediaId, onSelectMedia }: { selectedMediaId?:
               const url = m ? imageUrls.get(m.id) : undefined;
               const isSel = selSeg === s.index || (!!m && selectedMediaId === m.id);
               return (
-                <button key={s.id} title={s.text}
+                <button key={s.id} title={`${s.text}\n\nDrop a file here to replace (hold Shift to add)`} data-qa="seg-tile"
                   onClick={() => { setSelSeg(s.index); onSelectMedia(m?.id); ph.seek(segStart(s.index) + 0.001); }}
-                  className={`group relative aspect-video rounded overflow-hidden border text-left ${isSel ? 'border-accent ring-1 ring-accent' : 'border-ink-600 hover:border-ink-400'} bg-ink-950`}>
+                  onDragOver={(e) => { if (hasFiles(e)) { e.preventDefault(); e.stopPropagation(); setDropSeg(s.index); } }}
+                  onDragLeave={() => setDropSeg(null)}
+                  onDrop={(e) => {
+                    if (!hasFiles(e)) return;
+                    e.preventDefault(); e.stopPropagation(); setDropSeg(null); setBinDrop(false);
+                    const files = Array.from(e.dataTransfer.files);
+                    run(s.index, () => store.setSegmentOwnMedia(s.index, files, e.shiftKey ? 'append' : 'replace'));
+                  }}
+                  className={`group relative aspect-video rounded overflow-hidden border text-left ${dropSeg === s.index ? 'border-accent ring-2 ring-accent' : isSel ? 'border-accent ring-1 ring-accent' : 'border-ink-600 hover:border-ink-400'} bg-ink-950`}>
                   {url ? <img src={url} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" />
                     : m?.kind === 'video' ? <div className="absolute inset-0 flex items-center justify-center text-sky-300"><FilmIcon size={18} /></div>
                     : <div className="absolute inset-0 flex items-center justify-center text-amber-400/80"><AlertTriangle size={16} /></div>}
@@ -143,20 +162,35 @@ export function MediaBin({ selectedMediaId, onSelectMedia }: { selectedMediaId?:
               <RefreshCw size={12} /> Re-fetch
             </Btn>
           </div>
-          <div className="grid grid-cols-3 gap-1">
-            <Btn size="sm" variant="subtle" title="Replace with your own image/video" disabled={busySeg !== null}
-              onClick={async () => { const f = await pickFiles('image/*,video/*'); if (f.length) run(selected.index, () => store.setSegmentOwnMedia(selected.index, f)); }}>
-              <Upload size={12} /> Mine
+          <div className="grid grid-cols-2 gap-1">
+            <Btn size="sm" variant="subtle" title="Replace this segment's media with your own file(s) — any image/video format" disabled={busySeg !== null}
+              onClick={async () => { const f = await pickFiles(ACCEPT_MEDIA); if (f.length) run(selected.index, () => store.setSegmentOwnMedia(selected.index, f, 'replace')); }}>
+              <Upload size={12} /> Replace
+            </Btn>
+            <Btn size="sm" variant="subtle" title="Add more images/videos to this segment (they share its time)" disabled={busySeg !== null}
+              onClick={async () => { const f = await pickFiles(ACCEPT_MEDIA); if (f.length) run(selected.index, () => store.setSegmentOwnMedia(selected.index, f, 'append')); }}>
+              <Plus size={12} /> Add more
             </Btn>
             <Btn size="sm" variant="subtle" title="Simple text card from the segment's keywords (no AI, no GPU)" disabled={busySeg !== null}
               onClick={() => run(selected.index, () => store.regenerateVisual(selected.index))}>
-              <Type size={12} /> Card
+              <Type size={12} /> Text card
             </Btn>
             <Btn size="sm" variant="subtle" title="Remove (previous image extends over this segment)" disabled={busySeg !== null || !selected.matchedMedia.length}
               onClick={() => run(selected.index, async () => { for (const m of selected.matchedMedia) await store.removeSegmentMedia(selected.index, m.id); })}>
               <Trash2 size={12} /> Clear
             </Btn>
           </div>
+          {selected.matchedMedia.length > 1 && (
+            <div className="space-y-0.5">
+              {selected.matchedMedia.map((m) => (
+                <div key={m.id} className="flex items-center gap-1 text-2xs text-ink-300">
+                  <span className="truncate flex-1">{m.kind === 'video' ? '🎬' : '🖼'} {m.name}</span>
+                  <button className="text-ink-400 hover:text-red-400" title="Remove this file" onClick={() => run(selected.index, () => store.removeSegmentMedia(selected.index, m.id))}><Trash2 size={10} /></button>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="text-2xs text-ink-500">Tip: drag files from your PC onto any segment — drop replaces, Shift+drop adds.</p>
         </div>
       )}
     </div>
@@ -172,7 +206,7 @@ function ScanReportBox() {
   const [busy, setBusy] = useState(false);
   const hasFolders = !!(p.folders.imagesHandleId || p.folders.videosHandleId || p.folders.imagesBlobIds?.length || p.folders.videosBlobIds?.length);
   if (!hasFolders) return null;
-  const skipped = r ? r.unnumbered.length + r.unsupported.length + r.noSegment.length : 0;
+  const skipped = r ? r.unnumbered.length + r.unsupported.length + r.noSegment.length + (r.convertFailed?.length || 0) : 0;
   const bad = !!r && (r.denied.length > 0 || skipped > 0 || r.images + r.videos === 0);
   const rescan = async () => { setBusy(true); try { await store.rescanMedia(); setOpen(true); } finally { setBusy(false); } };
   return (
@@ -181,14 +215,16 @@ function ScanReportBox() {
         <span className="flex-1">
           {!r ? 'Media folder not scanned yet.' : r.denied.length ? `No access to ${r.denied.join(', ')}.` : `${r.images} image${r.images === 1 ? '' : 's'}, ${r.videos} video${r.videos === 1 ? '' : 's'} found${skipped ? ` · ${skipped} skipped` : ''}.`}
         </span>
-        {r && (skipped > 0 || r.denied.length > 0) && <button className="underline hover:text-white" onClick={() => setOpen(!open)}>{open ? 'hide' : 'why?'}</button>}
+        {r && (skipped > 0 || r.denied.length > 0 || (r.converted?.length || 0) > 0) && <button className="underline hover:text-white" onClick={() => setOpen(!open)}>{open ? 'hide' : 'why?'}</button>}
         <button className="underline hover:text-white disabled:opacity-50" disabled={busy} onClick={rescan}>{busy ? 'scanning…' : 'scan again'}</button>
       </div>
       {open && r && (
         <div className="mt-1.5 space-y-1.5 text-ink-200">
           {r.denied.length > 0 && <p>Click <b>Reconnect</b> in the top bar (or “scan again”) and allow access to the folder.</p>}
           {r.unnumbered.length > 0 && <div><b>No number in the name ({r.unnumbered.length})</b> — rename like <code>1.jpg</code>, <code>2.jpg</code>, <code>3-1.jpg</code> (or “Scene 4.jpg”, “5 - title.jpg”):<div className="text-ink-400 break-all">{r.unnumbered.slice(0, 12).join(', ')}{r.unnumbered.length > 12 ? ` … +${r.unnumbered.length - 12}` : ''}</div></div>}
-          {r.unsupported.length > 0 && <div><b>Not a supported image/video ({r.unsupported.length})</b> — use JPG, PNG, WEBP, AVIF or MP4, MOV, WEBM (iPhone HEIC: export as JPG):<div className="text-ink-400 break-all">{r.unsupported.slice(0, 12).join(', ')}{r.unsupported.length > 12 ? ` … +${r.unsupported.length - 12}` : ''}</div></div>}
+          {r.unsupported.length > 0 && <div><b>Not an image/video ({r.unsupported.length})</b> — these files aren't pictures or videos:<div className="text-ink-400 break-all">{r.unsupported.slice(0, 12).join(', ')}{r.unsupported.length > 12 ? ` … +${r.unsupported.length - 12}` : ''}</div></div>}
+          {(r.converted?.length || 0) > 0 && <div><b>Converted to a playable format ({r.converted!.length})</b> — e.g. HEIC, TIFF, AVI, MKV, H.265:<div className="text-ink-400 break-all">{r.converted!.slice(0, 12).join(', ')}</div></div>}
+          {(r.convertFailed?.length || 0) > 0 && <div><b>Could not convert ({r.convertFailed!.length})</b> — file damaged, or open the desktop app (it has the converter):<div className="text-ink-400 break-all">{r.convertFailed!.slice(0, 12).join(', ')}</div></div>}
           {r.noSegment.length > 0 && <div><b>Number higher than your segments ({r.noSegment.length})</b> — add more script segments or renumber:<div className="text-ink-400 break-all">{r.noSegment.slice(0, 12).join(', ')}{r.noSegment.length > 12 ? ` … +${r.noSegment.length - 12}` : ''}</div></div>}
           <p className="text-ink-400">After fixing names, press Process (or Rebuild) again.</p>
         </div>

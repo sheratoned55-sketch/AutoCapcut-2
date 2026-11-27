@@ -18,6 +18,24 @@ function nativeDir() {
 function nativeBinPath() {
   return path.join(nativeDir(), process.platform === 'win32' ? 'whisper-cli.exe' : 'whisper-cli');
 }
+function nativeCompatBinPath() {
+  return path.join(nativeDir(), process.platform === 'win32' ? 'whisper-cli-compat.exe' : 'whisper-cli-compat');
+}
+function ffmpegPath() {
+  return path.join(nativeDir(), process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+}
+// Which whisper build works on this PC: 'fast' (AVX2) or 'compat' (older CPUs).
+let whisperVariant = null;
+function whisperVariantFile() { return path.join(app.getPath('userData'), 'whisper-variant.txt'); }
+function loadWhisperVariant() {
+  if (whisperVariant) return whisperVariant;
+  try { whisperVariant = fs.readFileSync(whisperVariantFile(), 'utf8').trim() || null; } catch { whisperVariant = null; }
+  return whisperVariant;
+}
+function saveWhisperVariant(v) {
+  whisperVariant = v;
+  try { fs.writeFileSync(whisperVariantFile(), v); } catch { /* ignore */ }
+}
 function nativeModelPath() {
   return path.join(nativeDir(), 'ggml-tiny.en.bin');
 }
@@ -108,46 +126,92 @@ ipcMain.handle('export-stream-abort', () => {
 
 ipcMain.handle('native-available', () => {
   try {
-    return fs.existsSync(nativeBinPath()) && fs.existsSync(nativeModelPath());
+    return (fs.existsSync(nativeBinPath()) || fs.existsSync(nativeCompatBinPath())) && fs.existsSync(nativeModelPath());
   } catch {
     return false;
   }
 });
 
+function runWhisper(bin, model, wavPath, outBase) {
+  const threads = Math.max(2, Math.min(os.cpus().length || 4, 8));
+  return new Promise((resolve, reject) => {
+    execFile(
+      bin,
+      ['-m', model, '-f', wavPath, '-oj', '-of', outBase, '-ml', '1', '-np', '-t', String(threads)],
+      // A 1-minute chunk normally takes seconds; 10 minutes means something is wrong.
+      { maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 10 * 60 * 1000 },
+      (err) => (err ? reject(err) : resolve(undefined)),
+    );
+  });
+}
+
 ipcMain.handle('native-transcribe', async (_event, { wavBuffer }) => {
-  const bin = nativeBinPath();
   const model = nativeModelPath();
-  if (!fs.existsSync(bin) || !fs.existsSync(model)) {
+  const fast = nativeBinPath(), compat = nativeCompatBinPath();
+  const order = [];
+  const pref = loadWhisperVariant();
+  if (pref === 'compat' && fs.existsSync(compat)) order.push(['compat', compat]);
+  if (fs.existsSync(fast)) order.push(['fast', fast]);
+  if (pref !== 'compat' && fs.existsSync(compat)) order.push(['compat', compat]);
+  if (!order.length || !fs.existsSync(model)) {
     return { ok: false, error: 'Bundled transcription engine not found.' };
   }
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const wavPath = path.join(os.tmpdir(), `autocapcut-${stamp}.wav`);
   const outBase = path.join(os.tmpdir(), `autocapcut-${stamp}-out`);
   const jsonPath = `${outBase}.json`;
+  let lastErr = null;
   try {
     fs.writeFileSync(wavPath, Buffer.from(wavBuffer));
-    const threads = Math.max(2, Math.min(os.cpus().length || 4, 8));
-    await new Promise((resolve, reject) => {
-      execFile(
-        bin,
-        ['-m', model, '-f', wavPath, '-oj', '-of', outBase, '-ml', '1', '-np', '-t', String(threads)],
-        { maxBuffer: 64 * 1024 * 1024, windowsHide: true },
-        (err) => (err ? reject(err) : resolve(undefined)),
-      );
-    });
-    const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
-    const words = (parsed.transcription || []).map((s) => ({
-      word: (s.text || '').trim(),
-      start: (s.offsets?.from ?? 0) / 1000,
-      end: (s.offsets?.to ?? 0) / 1000,
-    })).filter((w) => w.word.length > 0);
-    return { ok: true, words };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
+    for (const [variant, bin] of order) {
+      try {
+        await runWhisper(bin, model, wavPath, outBase);
+        const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+        if (whisperVariant !== variant) saveWhisperVariant(variant);
+        const words = (parsed.transcription || []).map((s) => ({
+          word: (s.text || '').trim(),
+          start: (s.offsets?.from ?? 0) / 1000,
+          end: (s.offsets?.to ?? 0) / 1000,
+        })).filter((w) => w.word.length > 0);
+        return { ok: true, words, engine: variant };
+      } catch (err) {
+        // e.g. illegal instruction on an older CPU → try the compatible build next
+        lastErr = err;
+      }
+    }
+    const msg = lastErr && lastErr.killed ? 'transcription engine timed out' : (lastErr && lastErr.message ? lastErr.message : String(lastErr));
+    return { ok: false, error: msg };
   } finally {
     for (const f of [wavPath, jsonPath]) {
       try { fs.unlinkSync(f); } catch { /* ignore */ }
     }
+  }
+});
+
+// ─── Media conversion (any image/video format → JPG / MP4) ───────
+ipcMain.handle('convert-available', () => { try { return fs.existsSync(ffmpegPath()); } catch { return false; } });
+ipcMain.handle('convert-media', async (_event, { name, data, kind }) => {
+  const bin = ffmpegPath();
+  if (!fs.existsSync(bin)) return { ok: false, error: 'converter not bundled' };
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const ext = (String(name).match(/\.[a-z0-9]{1,5}$/i) || ['.bin'])[0];
+  const inPath = path.join(os.tmpdir(), `ac-in-${stamp}${ext}`);
+  const outPath = path.join(os.tmpdir(), `ac-out-${stamp}${kind === 'video' ? '.mp4' : '.jpg'}`);
+  try {
+    fs.writeFileSync(inPath, Buffer.from(data));
+    const args = kind === 'video'
+      ? ['-y', '-hide_banner', '-loglevel', 'error', '-i', inPath, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+         '-pix_fmt', 'yuv420p', '-vf', "scale='min(1920,iw)':-2", '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', outPath]
+      : ['-y', '-hide_banner', '-loglevel', 'error', '-i', inPath, '-frames:v', '1', '-q:v', '2', outPath];
+    await new Promise((resolve, reject) => {
+      execFile(bin, args, { windowsHide: true, timeout: 30 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 }, (err, _o, stderr) => (err ? reject(new Error(String(stderr || err.message).slice(0, 300))) : resolve(undefined)));
+    });
+    const out = fs.readFileSync(outPath);
+    return { ok: true, data: new Uint8Array(out), type: kind === 'video' ? 'video/mp4' : 'image/jpeg' };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  } finally {
+    for (const f of [inPath, outPath]) { try { fs.unlinkSync(f); } catch { /* ignore */ } }
   }
 });
 

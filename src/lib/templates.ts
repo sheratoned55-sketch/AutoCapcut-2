@@ -2,6 +2,7 @@
 // for preview and export. Each template is a pure draw(time) function.
 import { Easing, TemplateInstance } from '../types';
 import type { DrawSource } from './render';
+import { TEMPLATES2 } from './templates2';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -20,7 +21,7 @@ export interface TemplateDrawArgs {
 export interface TemplateDef {
   id: string;
   name: string;
-  group: 'Base' | 'New' | 'Motion';
+  group: string;
   defaultDuration: number;
   fields: TemplateField[];
   /** true when it covers the whole frame (preview tiles use a dim backdrop) */
@@ -28,15 +29,15 @@ export interface TemplateDef {
   draw: (a: TemplateDrawArgs) => void;
 }
 
-const SANS = '"Segoe UI", Inter, Arial, sans-serif';
-const SERIF = 'Georgia, "Times New Roman", serif';
-const IMPACT = 'Impact, "Arial Black", sans-serif';
-const MONO = '"Courier New", monospace';
-const ACCENT = '#e0b341';
-const RED = '#d7263d';
+export const SANS = '"Segoe UI", Inter, Arial, sans-serif';
+export const SERIF = 'Georgia, "Times New Roman", serif';
+export const IMPACT = 'Impact, "Arial Black", sans-serif';
+export const MONO = '"Courier New", monospace';
+export const ACCENT = '#e0b341';
+export const RED = '#d7263d';
 
-const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+export const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
+export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export const EASINGS: Record<Easing, (t: number) => number> = {
   linear: (t) => t,
@@ -45,11 +46,11 @@ export const EASINGS: Record<Easing, (t: number) => number> = {
   back: (t) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); },
 };
 
-function font(ctx: Ctx2D, weight: number | string, px: number, family: string, italic = false) {
+export function font(ctx: Ctx2D, weight: number | string, px: number, family: string, italic = false) {
   ctx.font = `${italic ? 'italic ' : ''}${weight} ${Math.round(px)}px ${family}`;
 }
 
-function wrap(ctx: Ctx2D, text: string, maxW: number): string[] {
+export function wrap(ctx: Ctx2D, text: string, maxW: number): string[] {
   const out: string[] = [];
   for (const para of text.split('\n')) {
     let line = '';
@@ -62,14 +63,14 @@ function wrap(ctx: Ctx2D, text: string, maxW: number): string[] {
   return out;
 }
 
-function textBlock(ctx: Ctx2D, text: string, x: number, y: number, maxW: number, lineH: number, align: CanvasTextAlign = 'left'): number {
+export function textBlock(ctx: Ctx2D, text: string, x: number, y: number, maxW: number, lineH: number, align: CanvasTextAlign = 'left'): number {
   ctx.textAlign = align;
   const lines = wrap(ctx, text, maxW);
   lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineH));
   return lines.length * lineH;
 }
 
-function rr(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number) {
+export function rr(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number) {
   const q = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + q, y); ctx.arcTo(x + w, y, x + w, y + h, q); ctx.arcTo(x + w, y + h, x, y + h, q);
@@ -82,7 +83,7 @@ function srcSize(s: DrawSource): [number, number] {
 }
 
 /** Draw a source covering a rect (cropped), optional greyscale. */
-function cover(ctx: Ctx2D, s: DrawSource | null, x: number, y: number, w: number, h: number, zoom = 1, filter = 'none') {
+export function cover(ctx: Ctx2D, s: DrawSource | null, x: number, y: number, w: number, h: number, zoom = 1, filter = 'none') {
   if (!s) { ctx.fillStyle = '#22252c'; ctx.fillRect(x, y, w, h); return; }
   const [sw, sh] = srcSize(s);
   const f = Math.max(w / sw, h / sh) * zoom;
@@ -93,7 +94,7 @@ function cover(ctx: Ctx2D, s: DrawSource | null, x: number, y: number, w: number
   ctx.restore();
 }
 
-function shadowText(ctx: Ctx2D, px: number) {
+export function shadowText(ctx: Ctx2D, px: number) {
   ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = px * 0.25; ctx.shadowOffsetY = px * 0.06;
 }
 
@@ -832,6 +833,7 @@ const T: TemplateDef[] = [
   },
 ];
 
+T.push(...TEMPLATES2);
 const BY_ID = new Map(T.map((d) => [d.id, d]));
 export const TEMPLATES = T;
 export const templateDef = (id: string) => BY_ID.get(id);

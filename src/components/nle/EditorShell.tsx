@@ -168,9 +168,19 @@ const STAGES: { key: string; label: string }[] = [
   { key: 'style', label: 'Applying style' },
 ];
 
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const s = Math.max(0, Math.floor((now - since) / 1000));
+  return <span className="font-mono tabular-nums">{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span>;
+}
+
 export function AutoJobOverlay() {
   const store = useStore();
   const job = store.autoJob;
+  const startRef = useRef<number>(Date.now());
+  const stageRef = useRef<string>('');
+  if (job && stageRef.current !== job.stage) { stageRef.current = job.stage; startRef.current = Date.now(); }
   if (!job) return null;
   const order = ['transcribe', 'visuals', 'timeline', 'style', 'done'];
   const cur = order.indexOf(job.stage);
@@ -205,6 +215,17 @@ export function AutoJobOverlay() {
                 <span key={s.index} title={`Segment ${s.index}: ${s.status}${s.provider ? ' (' + s.provider + ')' : ''}${s.keywords.length ? ' — ' + s.keywords.join(', ') : ''}`}
                   className={`w-2.5 h-2.5 rounded-sm ${s.status === 'done' || s.status === 'downloaded' ? 'bg-accent' : s.status === 'own' ? 'bg-emerald-500' : s.status === 'not-found' ? 'bg-amber-500' : s.status === 'making' || s.status === 'searching' ? 'bg-white animate-pulse' : 'bg-ink-600'}`} />
               ))}
+            </div>
+          )}
+          {job.stage === 'transcribe' && (
+            <div className="text-2xs text-ink-300 bg-ink-900 border border-ink-700 rounded p-2.5 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span>Running for <Elapsed since={startRef.current} /></span>
+                <span className="text-ink-500">·</span>
+                <span className="truncate">{tStep?.message || 'Preparing audio…'}</span>
+              </div>
+              <p className="text-ink-400">Transcription runs on your own PC. A 10-minute voiceover usually takes 1–3 minutes; progress updates every minute of audio. In a hurry? Skip it — images are then spaced evenly — or use the free online mode (Home → Settings).</p>
+              <Btn size="sm" variant="subtle" onClick={store.skipTranscription}>Skip transcription</Btn>
             </div>
           )}
           {job.error && <p className="text-xs text-red-300">{job.error}</p>}

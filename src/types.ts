@@ -341,6 +341,10 @@ export interface ScanReport {
   noSegment: string[];
   /** folders we couldn't read (permission not granted) */
   denied: string[];
+  /** files converted to a usable format on import (HEIC, TIFF, AVI, MKV, HEVC…) */
+  converted?: string[];
+  /** files whose conversion failed */
+  convertFailed?: string[];
 }
 
 export interface Recipe {

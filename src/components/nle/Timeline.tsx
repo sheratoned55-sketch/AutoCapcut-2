@@ -141,8 +141,10 @@ export function Timeline({ selection, onSelect }: { selection: TimelineSelection
               const url = c.isImage ? imageUrls.get(c.media.id) : undefined;
               const w = Math.max(2, c.duration * pps - 1);
               return (
-                <div key={c.id} title={`Segment ${c.segmentIndex} · ${c.media.name} · ${c.duration.toFixed(2)}s${c.coveringMissing ? ' (extends previous image)' : ''}`}
+                <div key={c.id} title={`Segment ${c.segmentIndex} · ${c.media.name} · ${c.duration.toFixed(2)}s${c.coveringMissing ? ' (extends previous image)' : ''}\nDrop a file here to replace`}
                   onMouseDown={(e) => { e.stopPropagation(); ph.seek(c.start + 0.001); onSelect({ mediaId: c.media.id }); }}
+                  onDragOver={(e) => { if (Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault(); }}
+                  onDrop={(e) => { const f = Array.from(e.dataTransfer.files); if (!f.length) return; e.preventDefault(); store.setSegmentOwnMedia(c.segmentIndex, f, e.shiftKey ? 'append' : 'replace'); }}
                   className={`absolute top-1 bottom-1 rounded overflow-hidden border cursor-pointer ${sel ? 'border-accent ring-1 ring-accent' : c.coveringMissing ? 'border-amber-500/60' : 'border-ink-500 hover:border-ink-300'} bg-ink-700`}
                   style={{ left: c.start * pps, width: w }}>
                   {url && w > 14 && <div className="absolute inset-0 bg-repeat-x bg-contain opacity-80" style={{ backgroundImage: `url(${url})`, backgroundSize: 'auto 100%' }} />}

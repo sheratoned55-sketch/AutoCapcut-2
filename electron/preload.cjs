@@ -23,4 +23,7 @@ contextBridge.exposeInMainWorld('autocapcut', {
   exportStreamAbort: () => ipcRenderer.invoke('export-stream-abort'),
   // Free stock media search/download (allow-listed hosts only).
   netFetch: (url, headers, as) => ipcRenderer.invoke('net-fetch', { url, headers, as }),
+  // Convert any image/video format to JPG/MP4 with the bundled ffmpeg.
+  convertAvailable: () => ipcRenderer.invoke('convert-available'),
+  convertMedia: (name, data, kind) => ipcRenderer.invoke('convert-media', { name, data, kind }),
 });

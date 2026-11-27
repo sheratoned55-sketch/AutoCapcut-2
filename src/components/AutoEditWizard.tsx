@@ -4,6 +4,7 @@ import { useStore } from '../store';
 import { AudioMixSettings, CaptionSettings, FolderRefs, Project, AudioPart } from '../types';
 import { CAPTION_STYLES } from '../lib/captions';
 import { gradeDef } from '../lib/fx';
+import { isConvertibleImage, isConvertibleVideo } from '../lib/convert';
 import { DOC_STYLES, docStyle, applyDocStyle } from '../lib/docstyles';
 import { VIDEO_STYLES, applyVideoStyle } from '../lib/videostyles';
 import { DEFAULT_AUDIO_MIX } from '../lib/audiomix';
@@ -40,7 +41,7 @@ export function AutoEditWizard({ onClose, initialRecipe }: { onClose: () => void
 
   const addFiles = (files: File[]) => {
     const a = files.filter((f) => isAudioFile(f.name));
-    const m = files.filter((f) => isImageFile(f.name) || isVideoFile(f.name));
+    const m = files.filter((f) => isImageFile(f.name) || isVideoFile(f.name) || isConvertibleImage(f.name) || isConvertibleVideo(f.name));
     if (a.length) { setAudio((p) => [...p, ...a]); if (!name) setName(a[0].name.replace(/\.[^.]+$/, '')); }
     if (m.length) setMedia({ mode: 'fallback', files: m, label: `${m.length} media file(s)` });
   };
@@ -66,8 +67,8 @@ export function AutoEditWizard({ onClose, initialRecipe }: { onClose: () => void
       }
       const folders: FolderRefs = { audioParts, mode };
       if (media) {
-        const imgs = media.files?.filter((f) => isImageFile(f.name));
-        const vids = media.files?.filter((f) => isVideoFile(f.name));
+        const imgs = media.files?.filter((f) => isImageFile(f.name) || isConvertibleImage(f.name));
+        const vids = media.files?.filter((f) => isVideoFile(f.name) || isConvertibleVideo(f.name));
         if (media.mode === 'native' && media.handle) {
           const st = await persistFolder({ mode: 'native', handle: media.handle }, 'img_' + genId());
           folders.imagesHandleId = st.handleId;

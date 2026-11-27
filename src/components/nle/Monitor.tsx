@@ -254,7 +254,9 @@ export function Monitor() {
         if (now - lastLabel > 200) { lastLabel = now; setTimeLabel(t); }
       } else lastT = timeRef.current;
       const vActive = videoRef.current && !videoRef.current.paused;
-      if (dirtyRef.current || vActive || compRef.current.hooks.motion) {
+      // Draw only when something changed (time moved, edit, new image) or a video is
+      // playing — an idle editor uses ~0% CPU (frees the CPU for transcription/export).
+      if (dirtyRef.current || vActive) {
         const p = projRef.current;
         if (p.clips.length) renderTimelineFrame(ctx, timeRef.current, buildRenderCtx(p, compRef.current, getSource, canvas.width, canvas.height));
         else { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }

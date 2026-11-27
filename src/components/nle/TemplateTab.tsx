@@ -35,17 +35,25 @@ export function TemplatePreview({ templateId, w = 192, h = 108 }: { templateId: 
   );
 }
 
+const GROUP_LABEL: Record<string, string> = { Base: 'Documentary', New: 'Story', Motion: 'Motion & Callouts' };
+const GROUPS = ['All', ...Array.from(new Set(TEMPLATES.map((d) => d.group)))];
+
 export function TemplateGrid({ onPick }: { onPick: (id: string) => void }) {
-  const [g, setG] = useState<'All' | 'Base' | 'New' | 'Motion'>('All');
+  const [g, setG] = useState('All');
+  const [q, setQ] = useState('');
+  const list = TEMPLATES.filter((d) => (g === 'All' || d.group === g) && (!q.trim() || (d.name + ' ' + d.group).toLowerCase().includes(q.trim().toLowerCase())));
   return (
     <>
+    <input className="nle-input py-1 text-xs mb-2" placeholder={`Search ${TEMPLATES.length} templates…`} value={q} onChange={(e) => setQ(e.target.value)} />
     <div className="flex flex-wrap gap-1 mb-2">
-      {(['All', 'Base', 'New', 'Motion'] as const).map((x) => (
-        <button key={x} onClick={() => setG(x)} className={`text-2xs px-2 py-0.5 rounded-full border ${g === x ? 'border-accent text-white bg-accent-soft' : 'border-ink-600 text-ink-300 hover:text-white'}`}>{x === 'New' ? 'Story' : x === 'Motion' ? 'Motion & Callouts' : x}</button>
+      {GROUPS.map((x) => (
+        <button key={x} onClick={() => setG(x)} className={`text-2xs px-2 py-0.5 rounded-full border ${g === x ? 'border-accent text-white bg-accent-soft' : 'border-ink-600 text-ink-300 hover:text-white'}`}>
+          {GROUP_LABEL[x] || x}{x !== 'All' ? ` ${TEMPLATES.filter((d) => d.group === x).length}` : ''}
+        </button>
       ))}
     </div>
     <div className="grid grid-cols-2 gap-2">
-      {TEMPLATES.filter((d) => g === 'All' || d.group === g).map((d) => (
+      {list.map((d) => (
         <button key={d.id} data-qa="tpl-add" onClick={() => onPick(d.id)} className="group text-left rounded-md border border-ink-600 hover:border-accent bg-ink-900 overflow-hidden">
           <TemplatePreview templateId={d.id} />
           <div className="flex items-center justify-between px-2 py-1.5">
@@ -54,6 +62,7 @@ export function TemplateGrid({ onPick }: { onPick: (id: string) => void }) {
           </div>
         </button>
       ))}
+      {!list.length && <p className="text-2xs text-ink-400 col-span-2">No templates match.</p>}
     </div>
     </>
   );

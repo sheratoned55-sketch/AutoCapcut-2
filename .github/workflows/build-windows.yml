@@ -41,17 +41,41 @@ jobs:
         shell: bash
         run: |
           set -e
-          git clone --depth 1 https://github.com/ggerganov/whisper.cpp "$RUNNER_TEMP/whispercpp"
-          cmake -S "$RUNNER_TEMP/whispercpp" -B "$RUNNER_TEMP/whispercpp/build" \
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
-            -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON
-          cmake --build "$RUNNER_TEMP/whispercpp/build" --config Release --target whisper-cli -j
+          # Pinned release (falls back to master only if the tag is missing) so a
+          # new upstream change can't silently break transcription.
+          git clone --depth 1 --branch v1.7.5 https://github.com/ggerganov/whisper.cpp "$RUNNER_TEMP/whispercpp" \
+            || git clone --depth 1 https://github.com/ggerganov/whisper.cpp "$RUNNER_TEMP/whispercpp"
           mkdir -p native
-          cp "$RUNNER_TEMP/whispercpp/build/bin/Release/whisper-cli.exe" native/whisper-cli.exe \
-            || cp "$RUNNER_TEMP/whispercpp/build/bin/whisper-cli.exe" native/whisper-cli.exe
+          build_variant () {
+            # GGML_NATIVE=OFF: never compile for the build server's own CPU
+            # (that produced a binary that crashes on older laptops).
+            local dir="$RUNNER_TEMP/whispercpp/build-$1"; shift
+            cmake -S "$RUNNER_TEMP/whispercpp" -B "$dir" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+              -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON \
+              -DGGML_NATIVE=OFF "$@"
+            cmake --build "$dir" --config Release --target whisper-cli -j
+            ls "$dir/bin/Release/whisper-cli.exe" >/dev/null 2>&1 && echo "$dir/bin/Release/whisper-cli.exe" || echo "$dir/bin/whisper-cli.exe"
+          }
+          # Fast build for CPUs with AVX2 (most PCs since ~2014)
+          cp "$(build_variant avx2 -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON | tail -1)" native/whisper-cli.exe
+          # Compatible build for older CPUs (SSE only) — used automatically if the fast one can't run
+          cp "$(build_variant compat -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_AVX512=OFF | tail -1)" native/whisper-cli-compat.exe
           curl -sSL -o native/ggml-tiny.en.bin \
             https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin
+          ls -la native/
+
+      # ffmpeg lets the app import ANY image/video format (AVI, MKV, WMV, HEVC
+      # MOV, TIFF, PSD…) by converting it once on import. Optional: if this
+      # fails the app still works and simply lists such files as unsupported.
+      - name: Fetch ffmpeg (media format converter)
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -e
+          mkdir -p native
+          curl -sSL -o "$RUNNER_TEMP/ffmpeg.gz" https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-win32-x64.gz
+          gunzip -c "$RUNNER_TEMP/ffmpeg.gz" > native/ffmpeg.exe
+          ./native/ffmpeg.exe -hide_banner -version | head -1
           ls -la native/
 
       - name: Build app
@@ -89,8 +113,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.2.1 (latest)
+          name: AutoCapcut for Windows v2.3.0 (latest)
           body: |
+            **v2.3.0 — transcription fixed (no more stuck at 0%), any image/video format (HEIC, TIFF, AVI, MKV, HEVC…), drag-and-drop replace/add, 102 templates and 30 video editing styles.**
+
             **v2.2.1 — images are detected reliably:** more file-name styles (Scene 2.png, image_03.jpg, 4 (1).jpg…), .jfif images, subfolders, images+videos in one folder, and a report listing any skipped file and why.
 
             **v2.2.0 — 31 in-app sound effects with auto sound design, and 32 animation templates (14 new motion & callout templates).**
@@ -109,9 +135,9 @@ jobs:
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.2.1`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.3.0`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.2.1.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.2.1.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.3.0.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.3.0.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false

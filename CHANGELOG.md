@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.3.0
+
+**Transcription no longer gets stuck**
+- The offline speech engine was compiled for the build server's own processor, so on many laptops it crashed and the app silently fell back to the very slow in-browser engine (“part 1/2, 0%” for a long time). It is now built for every PC in two versions — fast (AVX2) and compatible (older CPUs) — with automatic fallback, a 10-minute safety timeout per chunk, and a pinned whisper.cpp release.
+- Progress now updates every minute of audio; the One-Click window shows elapsed time, which engine is running and a **Skip transcription** button.
+- The preview no longer redraws while idle, keeping your CPU free for transcription and export.
+
+**Any image or video format**
+- Imports TIFF, PSD, TGA, RAW, iPhone **HEIC** photos and **AVI, MKV, WMV, FLV, MTS, MPG, 3GP, VOB, iPhone HEVC .mov** videos — converted once on import to JPG / MP4 (bundled ffmpeg in the desktop app), cached, and listed in the Media report.
+- **Replace / add media anywhere:** drag files onto a segment (drop = replace, Shift+drop = add), onto a timeline clip, or anywhere in the Media panel (numbered files go to their segment). New **Replace** and **Add more** buttons, per-file remove.
+
+**102 templates** (70 new): Lower Thirds ×14, Titles ×14, Callouts ×10, Social & CTA ×10, Data & Info ×10 (bar chart, donut %, progress, stats, compare, steps, checklist, pros & cons, calendar, clock), Notes & Chats ×6 (post card, chat messages, handwritten note, sticky note, redacted doc, old letter), Location & Time ×6 — with search and group filters, editable text and matching sounds.
+
+**30 video editing styles** (18 new): Streaming Docuseries, Video Essay, High-Energy Challenge, Lo-fi Chill, Travel Film, Corporate Promo, Cinematic Memories, Gaming Montage, Podcast Clips, Motivational, Sports Highlights, Property Tour, Product Showcase, Horror Story, Science Explained, Money & Finance, Biography, Top 5 Countdown — each places its own templates with text filled from your script, plus its own motion, transitions, captions, look and sound flavour.
+
 ## 2.2.1 — images are detected reliably
 
 - **More file names understood:** `Scene 2.png`, `image_03.jpg`, `4 (1).jpg`, `12 - police car.jpg`, `img-4-2.jpg`, `Segment 7a.jpg` now match their segment (names that already worked are unchanged; camera names like `DSC0001234.jpg` are still ignored).

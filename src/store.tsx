@@ -14,6 +14,7 @@ import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUD
 import { segmentsFromTranscript, segmentsFromTranscriptN, generateVisualBlob, pickDesign, keywordsFor, VISUAL_DESIGNS, VisualDesignId } from './lib/visuals';
 import { searchStock, downloadStock, toMediaSource, queriesFor, StockResult } from './lib/stock';
 import { videoStyle, buildAutoTemplates } from './lib/videostyles';
+import { isConvertibleImage, isConvertibleVideo, convertMedia, probeVideo } from './lib/convert';
 
 export interface VideoExportState {
   active: boolean;
@@ -116,7 +117,7 @@ interface StoreContextValue {
   cancelAutoBuild: () => void;
   dismissAutoJob: () => void;
   regenerateVisual: (segIndex: number) => Promise<void>;
-  setSegmentOwnMedia: (segIndex: number, files: File[]) => Promise<void>;
+  setSegmentOwnMedia: (segIndex: number, files: File[], mode?: 'replace' | 'append') => Promise<void>;
   removeSegmentMedia: (segIndex: number, mediaId: string) => Promise<void>;
   fillMissingWithVisuals: () => Promise<void>;
   refetchSegment: (segIndex: number, query?: string) => Promise<boolean>;
@@ -384,25 +385,51 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // ─── Scan media folders ──────────────────────────────────
   const [scanReport, setScanReport] = useState<ScanReport | null>(null);
+  /**
+   * Make sure a picked file is usable: videos are probed (e.g. HEVC/H.265 that
+   * this PC can't decode) and anything undecodable is converted once and
+   * cached under `cacheKey`. Returns null when it can't be made usable.
+   */
+  const prepareMedia = useCallback(async (file: File, kind: 'image' | 'video', cacheKey: string, mustConvert: boolean):
+    Promise<{ file: File; kind: 'image' | 'video'; blobId?: string; converted: boolean; duration?: number } | null> => {
+    let need = mustConvert;
+    let duration: number | undefined;
+    if (!need && kind === 'video') { const pr = await probeVideo(file); duration = pr.duration; need = !pr.playable; }
+    if (!need) return { file, kind, converted: false, duration };
+    let conv = (await getBlob(cacheKey)) as File | undefined;
+    let fresh = false;
+    if (!conv) {
+      try { conv = await convertMedia(file, kind); await saveBlob(cacheKey, conv); fresh = true; }
+      catch (e: any) { addLog(`Could not convert ${file.name}: ${e.message}`, 'warn'); return null; }
+    }
+    if (kind === 'video') duration = (await probeVideo(conv)).duration;
+    return { file: conv, kind, blobId: cacheKey, converted: fresh, duration };
+  }, [addLog]);
   const scanMediaFolders = useCallback(async (project: Project): Promise<MediaItem[]> => {
     // Same matching as before (file number → segment). Additions: both folders
     // accept images AND videos, subfolders are scanned, more name styles are
     // understood, and every skipped file is reported instead of vanishing.
     const items: MediaItem[] = [];
-    const report: ScanReport = { at: Date.now(), images: 0, videos: 0, unnumbered: [], unsupported: [], noSegment: [], denied: [] };
+    const report: ScanReport = { at: Date.now(), images: 0, videos: 0, unnumbered: [], unsupported: [], noSegment: [], denied: [], converted: [], convertFailed: [] };
     const consider = async (name: string, path: string, getFile: () => Promise<File>, extra: Partial<MediaItem>) => {
       const base = path.split('/').pop() || name;
-      const img = isImageFile(base), vid = isVideoFile(base);
-      if (!img && !vid) { if (!isAudioFile(base) && !/^(desktop\.ini|thumbs\.db)$/i.test(base)) report.unsupported.push(path); return; }
+      let img = isImageFile(base), vid = isVideoFile(base);
+      const convImg = !img && isConvertibleImage(base), convVid = !vid && isConvertibleVideo(base);
+      if (!img && !vid && !convImg && !convVid) { if (!isAudioFile(base) && !/^(desktop\.ini|thumbs\.db)$/i.test(base)) report.unsupported.push(path); return; }
       const parsed = parseMediaName(base);
       if (!parsed) { report.unnumbered.push(path); return; }
-      const file = await getFile();
+      let file = await getFile();
+      const prep = await prepareMedia(file, (img || convImg) ? 'image' : 'video', `conv:${project.id}:${path}:${file.size}:${file.lastModified}`, !!(convImg || convVid));
+      if (!prep) { report.convertFailed!.push(path); return; }
+      if (prep.converted) report.converted!.push(path);
+      file = prep.file;
+      img = prep.kind === 'image'; vid = !img;
+      const over = prep.blobId ? { blobId: prep.blobId } : {};
       if (img) {
-        items.push({ id: genId(), kind: 'image', name: base, segment: parsed.segment, subIndex: parsed.subIndex, size: file.size, ...extra });
+        items.push({ id: genId(), kind: 'image', name: base, segment: parsed.segment, subIndex: parsed.subIndex, size: file.size, ...extra, ...over });
         report.images++;
       } else {
-        const duration = await probeVideoDuration(file);
-        items.push({ id: genId(), kind: 'video', name: base, segment: parsed.segment, subIndex: parsed.subIndex, size: file.size, duration, ...extra });
+        items.push({ id: genId(), kind: 'video', name: base, segment: parsed.segment, subIndex: parsed.subIndex, size: file.size, duration: prep.duration, ...extra, ...over });
         report.videos++;
       }
     };
@@ -440,9 +467,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (report.denied.length) addLog(`Could not read folder(s): ${report.denied.join(', ')} — click Reconnect (top bar) to grant access again.`, 'warn');
     if (report.unnumbered.length) addLog(`${report.unnumbered.length} file(s) skipped — no segment number in the name (rename like 1.jpg, 2.jpg, 3-1.jpg): ${list(report.unnumbered)}`, 'warn');
     if (report.unsupported.length) addLog(`${report.unsupported.length} file(s) skipped — not a supported image/video (use JPG/PNG/WEBP or MP4/MOV/WEBM): ${list(report.unsupported)}`, 'warn');
+    if (report.converted!.length) addLog(`Converted ${report.converted!.length} file(s) to a playable format: ${list(report.converted!)}`);
+    if (report.convertFailed!.length) addLog(`${report.convertFailed!.length} file(s) could not be converted (damaged, or the converter is only in the desktop app): ${list(report.convertFailed!)}`, 'warn');
     if (report.noSegment.length) addLog(`${report.noSegment.length} file(s) have numbers higher than your segments (script has ${project.segments.length}): ${list(report.noSegment)}`, 'warn');
     return items.sort(naturalSort);
-  }, [addLog]);
+  }, [addLog, prepareMedia]);
 
   // ─── Run full pipeline ───────────────────────────────────
   const runPipeline = useCallback(async () => {
@@ -541,7 +570,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             let nativeDone = false;
             if (useNative) {
               try {
-                steps[1].message = 'Transcribing audio (offline, fast)…';
+                steps[1].message = 'Transcribing audio (offline engine on your PC)…';
                 await updateProject({ pipelineSteps: [...steps] });
                 addLog('Using bundled offline engine (whisper.cpp) — free, unlimited, on your PC.');
                 transcript = await transcribeNative(
@@ -550,7 +579,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 nativeDone = true;
               } catch (nativeErr: any) {
                 if (nativeErr?.name === 'TranscriptionCancelled') throw nativeErr;
-                addLog(`Fast offline engine unavailable (${nativeErr.message}); using the in-browser engine.`, 'warn');
+                addLog(`Fast offline engine failed (${nativeErr.message}); using the in-browser engine (slower).`, 'warn');
+                steps[1].message = 'Fast engine could not run — using the slower in-browser engine…';
+                updateProject({ pipelineSteps: [...steps] });
               }
             }
             if (!nativeDone) {
@@ -1767,26 +1798,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     await rebuildWith(segs);
   }, [makeVisual, rebuildWith]);
 
-  const setSegmentOwnMedia = useCallback(async (segIndex: number, files: File[]) => {
+  const setSegmentOwnMedia = useCallback(async (segIndex: number, files: File[], mode: 'replace' | 'append' = 'replace') => {
     const cur = latestRef.current;
     if (!cur || !files.length) return;
     const i = cur.segments.findIndex((s2) => s2.index === segIndex);
     if (i < 0) return;
+    const keep = mode === 'append' ? cur.segments[i].matchedMedia : [];
     const items: MediaItem[] = [];
+    const skipped: string[] = [];
     for (let k = 0; k < files.length; k++) {
       const f = files[k];
-      const kind = isVideoFile(f.name) ? 'video' : isImageFile(f.name) ? 'image' : null;
-      if (!kind) continue;
+      const kind = isVideoFile(f.name) || isConvertibleVideo(f.name) ? 'video' : isImageFile(f.name) || isConvertibleImage(f.name) ? 'image' : null;
+      if (!kind) { skipped.push(f.name); continue; }
       const id = genId();
-      await saveBlob(id, f);
-      items.push({ id, kind, name: f.name, segment: segIndex, subIndex: k, blobId: id, size: f.size, duration: kind === 'video' ? await probeVideoDuration(f) : undefined });
+      const prep = await prepareMedia(f, kind, id, isConvertibleImage(f.name) || isConvertibleVideo(f.name));
+      if (!prep) { skipped.push(f.name); continue; }
+      if (!prep.blobId) await saveBlob(id, prep.file);
+      items.push({ id, kind: prep.kind, name: f.name, segment: segIndex, subIndex: keep.length + k, blobId: prep.blobId || id, size: prep.file.size, duration: prep.kind === 'video' ? prep.duration : undefined });
     }
+    if (skipped.length) addLog(`Not added (unsupported or unreadable): ${skipped.join(', ')}`, 'warn');
     if (!items.length) return;
     const segs = [...cur.segments];
-    segs[i] = withFlags(cur.segments[i], items);
+    segs[i] = withFlags(cur.segments[i], [...keep, ...items]);
     await rebuildWith(segs);
-    addLog(`Segment ${segIndex}: replaced with ${items.length} file(s) of your own.`);
-  }, [rebuildWith, addLog]);
+    addLog(`Segment ${segIndex}: ${mode === 'append' ? 'added' : 'replaced with'} ${items.length} file(s).`);
+  }, [rebuildWith, addLog, prepareMedia]);
 
   const removeSegmentMedia = useCallback(async (segIndex: number, mediaId: string) => {
     const cur = latestRef.current;

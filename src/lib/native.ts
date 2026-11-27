@@ -4,7 +4,7 @@ import { decodeTo16kMono, TranscriptionCancelled } from './audio';
 const SR = 16000;
 // whisper.cpp handles long audio, but we still transcribe in ~2-minute chunks
 // so the progress bar moves and Skip can interrupt between chunks.
-const CHUNK_S = 120;
+const CHUNK_S = 60;
 
 interface NativeBridge {
   nativeAvailable: () => Promise<boolean>;
