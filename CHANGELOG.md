@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.1.0
+
+**Fixes**
+- Old projects can be deleted again: the trash button no longer opens the project. New **Select → Delete** on Home removes several projects at once and frees their stored media.
+
+**Video template styles (animation & story) — 12 packs**
+- Documentary, Storytelling, Cinematic Trailer, Shorts / Viral, True Crime Investigation, News Report, Explainer, History Lesson, Mystery / Suspense, Memories Slideshow, Dreamy Story, Handheld Vlog.
+- Each sets its own camera-motion engine (10 engines: documentary Ken Burns, storytelling reveal, cinematic roll, viral zoom-pop, handheld sway, slideshow pans, news slide-in, dreamy float, trailer push, explainer pop), transitions, punch-ins and captions, and places story templates on your segments (intro, chapter cards, location labels, fact boxes, timeline, newspaper, case file, outro) — all editable, never overlapping, removable in one click.
+
+**Documentary looks — 21 one-click styles for every image and video**
+- Archive (1900s Silent Film, WWII Newsreel, National Archives, Old Photo Album, Projector Room, Damaged Film), True Crime (Netflix-style, CCTV, Evidence Files, Horror, Film Noir), Cinematic (History Channel, Cinematic Epic, Nature, Dreamy AI Story), Retro (VHS 90s, Super 8, Camcorder REC, Old TV), Clean (Modern, YouTube Explainer).
+- New film & camera effects with sliders: scratches, dust, projector flicker, gate weave, light leaks, burnt edges, dreamy glow, VHS tape, cinema bars, frames (film strip, polaroid, old TV, rounded) and stamps (VHS date, CCTV, camcorder REC, archive) with editable text.
+- Wizard: pick a video template style + documentary look when creating.
+
+Styles only change the look and motion — segments, timing and media are never touched (verified by tests).
+
 ## 2.0.0
 
 A full standalone video editor — no CapCut needed. The segment, timing, audio decoding, transcription and image-matching logic is unchanged (one bug fix noted below).

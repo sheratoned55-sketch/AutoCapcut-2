@@ -18,6 +18,7 @@ const UR: Record<string, string> = {
   'Saving…': 'محفوظ ہو رہا ہے…',
   Media: 'میڈیا',
   Script: 'اسکرپٹ',
+  Style: 'اسٹائل',
   Template: 'ٹیمپلیٹ',
   Captions: 'کیپشن',
   Animation: 'اینیمیشن',
@@ -67,7 +68,7 @@ export function Btn({ children, onClick, variant = 'ghost', size = 'md', disable
 
 export function IconBtn({ children, onClick, title, active, disabled, className = '' }: { children: ReactNode; onClick?: () => void; title: string; active?: boolean; disabled?: boolean; className?: string }) {
   return (
-    <button type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick}
+    <button type="button" title={title} aria-label={title} disabled={disabled} onClick={(e) => { e.stopPropagation(); onClick?.(); }}
       className={`w-8 h-8 inline-flex items-center justify-center rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none ${active ? 'bg-accent-soft text-accent' : 'text-ink-300 hover:text-white hover:bg-ink-700'} ${className}`}>
       {children}
     </button>

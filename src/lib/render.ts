@@ -139,6 +139,8 @@ export interface TimelineRenderCtx {
   punch?: (time: number) => number;
   /** css filter used while drawing a clip (colour grade) */
   filterFor?: (mediaId: string, src: DrawSource | null) => string;
+  /** whole-frame jitter (projector gate weave), fraction of width/height */
+  shake?: (time: number) => { dx: number; dy: number };
   /** overlays drawn after the picture (tints, grain, templates, captions) */
   post?: (ctx: Ctx2D, time: number, clip: Clip | null, idx: number) => void;
 }
@@ -176,6 +178,7 @@ export function renderTimelineFrame(ctx: Ctx2D, time: number, r: TimelineRenderC
   const idx = r.clips.indexOf(clip);
   const tcfg = r.transitions?.[clip.media.id];
   const punch = r.punch ? r.punch(time) : 1;
+  const sh = r.shake ? r.shake(time) : null;
 
   // Inside a transition window at the start of this clip → composite prev+curr.
   if (tcfg && tcfg.transId !== TRANS_NONE_ID && tcfg.duration > 0 && idx > 0 && time < clip.start + tcfg.duration) {
@@ -192,8 +195,8 @@ export function renderTimelineFrame(ctx: Ctx2D, time: number, r: TimelineRenderC
       const base = clipTransform(r, c, cIdx, localT);
       const merged: FrameTransform = {
         scale: base.scale * layer.scale * punch,
-        translateX: base.translateX + layer.dx,
-        translateY: base.translateY + layer.dy,
+        translateX: base.translateX + layer.dx + (sh ? sh.dx : 0),
+        translateY: base.translateY + layer.dy + (sh ? sh.dy : 0),
         rotate: base.rotate + (layer.rotate || 0),
         opacity: base.opacity * layer.alpha,
       };
@@ -212,6 +215,7 @@ export function renderTimelineFrame(ctx: Ctx2D, time: number, r: TimelineRenderC
   // Normal single-clip frame.
   const transform = clipTransform(r, clip, idx, time - clip.start);
   if (punch !== 1) transform.scale *= punch;
+  if (sh) { transform.translateX += sh.dx; transform.translateY += sh.dy; transform.scale *= 1.012; }
   drawLayer(ctx, r, clip.media.id, transform, true);
   r.post?.(ctx, time, clip, idx);
 }

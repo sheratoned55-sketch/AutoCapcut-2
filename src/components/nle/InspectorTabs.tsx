@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Music, Trash2, Play, Plus, Scissors, Undo2, Loader2, FolderOpen, Download, Save, ChevronDown, ChevronRight, Film } from 'lucide-react';
 import { useStore } from '../../store';
 import { AspectRatio, AudioMixSettings, AutoAnimationSettings, GradePresetId, GradeSettings, ImageFit, ResolutionPreset, VideoExportSettings } from '../../types';
-import { GRADES, DEFAULT_GRADE, DEFAULT_AUTO_ANIM, gradeFilter } from '../../lib/fx';
+import { GRADES, DEFAULT_GRADE, DEFAULT_AUTO_ANIM, gradeFilter, MOTION_STYLES } from '../../lib/fx';
 import { DEFAULT_AUDIO_MIX, SFX_LIBRARY, synthSfx } from '../../lib/audiomix';
 import { RESOLUTIONS, frameDims, estimateExportBytes, formatBytes } from '../../lib/render';
 import { AnimationPanel, ExportPanel, useImageUrls } from '../EditorScreen';
@@ -76,10 +76,12 @@ export function AnimationTab() {
         <div className={a.enabled ? 'space-y-2.5' : 'space-y-2.5 opacity-40 pointer-events-none'}>
           <Select label="Style" value={a.style || 'documentary'} onChange={(v) => set({ style: v as AutoAnimationSettings['style'] })}
             options={[{ value: 'documentary', label: 'Documentary (calm)' }, { value: 'true-crime', label: 'True crime (film burns)' }, { value: 'ai-story', label: 'AI story (zoom cuts)' }, { value: 'energetic', label: 'Energetic (fast)' }]} />
-          <Toggle checked={a.kenBurns} onChange={(v) => set({ kenBurns: v })} label="Ken Burns" hint="Alternating moves — never the same twice in a row" />
+          <Toggle checked={a.kenBurns} onChange={(v) => set({ kenBurns: v })} label="Camera motion" hint="Alternating moves — never the same twice in a row" />
+          <Select label="Motion style" value={a.motionStyle || 'documentary'} onChange={(v) => set({ motionStyle: v })}
+            options={MOTION_STYLES.map((m) => ({ value: m.id, label: `${m.name} — ${m.desc}` }))} />
           <Slider label="Move strength" value={a.kenBurnsAmount} min={0.03} max={0.25} step={0.005} onChange={(v) => set({ kenBurnsAmount: v })} disabled={!a.kenBurns} format={(v) => `${Math.round(v * 100)}%`} />
           <Toggle checked={a.punchIn} onChange={(v) => set({ punchIn: v })} label="Keyword punch-in" hint="Quick push-in on important words" />
-          <Select label="Transitions" value={a.transition} onChange={(v) => set({ transition: v as AutoAnimationSettings['transition'] })}
+          <Select label="Transitions" value={a.transition} onChange={(v) => set({ transition: v as AutoAnimationSettings['transition'], transitionSet: undefined })}
             options={[{ value: 'auto', label: 'Auto (by style)' }, { value: 'crossfade', label: 'Crossfade' }, { value: 'zoom-cut', label: 'Zoom cut' }, { value: 'film-burn', label: 'Film burn' }, { value: 'slide', label: 'Slide' }, { value: 'none', label: 'None' }]} />
           <Slider label="Transition duration" value={a.transitionDuration} min={0.15} max={1.5} step={0.05} onChange={(v) => set({ transitionDuration: v })} disabled={a.transition === 'none'} format={(v) => `${v.toFixed(2)}s`} />
         </div>

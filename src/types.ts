@@ -226,6 +226,8 @@ export interface TemplateInstance {
   easing: Easing;
   /** animation speed multiplier */
   speed: number;
+  /** placed automatically by a video template style (replaced when another style is applied) */
+  auto?: boolean;
 }
 
 export type GradePresetId = 'none' | 'teal-orange' | 'vintage-film' | 'dark-moody' | 'golden-hour' | 'bw-archive' | 'sepia-1900' | 'cold-archive' | 'faded-70s';
@@ -242,6 +244,30 @@ export interface GradeSettings {
   vignetteStrength: number;
   /** 0–1 overall strength of the grade */
   intensity: number;
+  /** film / camera effects (documentary styles) */
+  film?: FilmFx;
+}
+
+/** Whole-frame film & camera effects. Each amount is 0 (off) – 1 (max). */
+export interface FilmFx {
+  scratches: number;
+  dust: number;
+  flicker: number;
+  /** projector gate weave (frame jitter) */
+  weave: number;
+  lightLeak: number;
+  /** VHS tape: scanlines, colour bleed, tracking noise */
+  vhs: number;
+  /** cinematic black bars */
+  letterbox: number;
+  frame: 'none' | 'film' | 'polaroid' | 'tv' | 'rounded';
+  stamp: 'none' | 'vhs-date' | 'cctv' | 'rec' | 'archive';
+  /** text used by the stamp (date, camera name, archive ref) */
+  stampText?: string;
+  /** soft dreamy bloom */
+  glow: number;
+  /** burnt / faded edges */
+  burn: number;
 }
 
 export type AutoTransitionKind = 'auto' | 'crossfade' | 'zoom-cut' | 'film-burn' | 'slide' | 'none';
@@ -256,7 +282,15 @@ export interface AutoAnimationSettings {
   transitionDuration: number;
   /** style family picked from the template choice; drives 'auto' transitions */
   style?: 'documentary' | 'true-crime' | 'ai-story' | 'energetic';
+  /** camera-motion engine used for every clip (default: documentary Ken Burns) */
+  motionStyle?: MotionStyleId;
+  /** video template style (animation pack) last applied */
+  pack?: string;
+  /** transitions cycled when transition === 'auto' (set by a video template style) */
+  transitionSet?: string[];
 }
+
+export type MotionStyleId = 'documentary' | 'storytelling' | 'cinematic' | 'viral' | 'handheld' | 'slideshow' | 'news' | 'dreamy' | 'trailer' | 'explainer';
 
 export interface AudioMixSettings {
   /** voice gain multiplier (mirrors videoExport.audioVolume) */
@@ -297,6 +331,7 @@ export interface Recipe {
   silence?: Omit<SilenceSettings, 'cuts'>;
   videoExport?: VideoExportSettings;
   templateStyle?: AutoAnimationSettings['style'];
+  docStyle?: string;
 }
 
 export interface Project {
@@ -329,7 +364,9 @@ export interface Project {
   autoAnimation?: AutoAnimationSettings;
   audioMix?: AudioMixSettings;
   silence?: SilenceSettings;
-  /** true when the project was built from audio only (visuals generated in-app) */
+  /** the documentary style last applied (id from lib/docstyles.ts) */
+  docStyle?: string;
+  /** true when the project was built from audio only (media fetched automatically) */
   autoMedia?: boolean;
 }
 
