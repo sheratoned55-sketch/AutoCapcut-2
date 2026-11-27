@@ -1,0 +1,163 @@
+import { useMemo, useState } from 'react';
+import { Search, Plus, RefreshCw, Trash2, Upload, AlertTriangle, Film as FilmIcon, Loader2, ImageDown, ExternalLink, Type } from 'lucide-react';
+import { useStore } from '../../store';
+import { parseMediaName } from '../../lib/matching';
+import { VISUAL_DESIGNS } from '../../lib/visuals';
+import { useImageUrls } from '../EditorScreen';
+import { usePlayhead } from './playhead';
+import { Btn, IconBtn, pickFiles, useT } from '../ui';
+
+/**
+ * Left panel: every segment's media as thumbnails. Lets the user replace a
+ * segment's media with their own file, remove it (the existing extend-previous
+ * rule then covers the gap) or regenerate an in-app visual.
+ */
+export function MediaBin({ selectedMediaId, onSelectMedia }: { selectedMediaId?: string; onSelectMedia: (id?: string) => void }) {
+  const store = useStore();
+  const t = useT();
+  const project = store.currentProject!;
+  const ph = usePlayhead();
+  const [q, setQ] = useState('');
+  const [filter, setFilter] = useState<'all' | 'missing' | 'auto' | 'mine'>('all');
+  const [busySeg, setBusySeg] = useState<number | null>(null);
+  const [selSeg, setSelSeg] = useState<number | null>(null);
+  const [customQ, setCustomQ] = useState('');
+  const imageUrls = useImageUrls(project, project.clips);
+
+  const segs = useMemo(() => {
+    const ql = q.trim().toLowerCase();
+    return project.segments.filter((s) => {
+      if (filter === 'missing' && s.hasMedia) return false;
+      if (filter === 'auto' && !s.matchedMedia.some((m) => m.generated || m.source)) return false;
+      if (filter === 'mine' && !s.matchedMedia.some((m) => !m.generated && !m.source)) return false;
+      if (!ql) return true;
+      return s.text.toLowerCase().includes(ql) || String(s.index) === ql || s.matchedMedia.some((m) => m.name.toLowerCase().includes(ql) || m.generated?.keywords.join(' ').toLowerCase().includes(ql) || m.source?.query?.toLowerCase().includes(ql) || m.source?.provider.toLowerCase().includes(ql));
+    });
+  }, [project.segments, q, filter]);
+
+  const missing = project.segments.filter((s) => !s.hasMedia).length;
+  const selected = project.segments.find((s) => s.index === selSeg) || null;
+
+  const run = async (seg: number, fn: () => Promise<void>) => {
+    setBusySeg(seg);
+    try { await fn(); } catch (e: any) { store.addLog(e.message, 'error'); } finally { setBusySeg(null); }
+  };
+
+  // "Add media": numbered files go to their segment; others to the selected segment.
+  const addMedia = async () => {
+    const files = await pickFiles('image/*,video/*');
+    if (!files.length) return;
+    const byNum = new Map<number, File[]>();
+    const loose: File[] = [];
+    for (const f of files) {
+      const p = parseMediaName(f.name);
+      if (p && project.segments.some((s) => s.index === p.segment)) byNum.set(p.segment, [...(byNum.get(p.segment) || []), f]);
+      else loose.push(f);
+    }
+    if (loose.length && selSeg) byNum.set(selSeg, [...(byNum.get(selSeg) || []), ...loose]);
+    else if (loose.length) store.addLog(`${loose.length} file(s) not numbered — select a segment first, then Add media.`, 'warn');
+    for (const [seg, fs] of byNum) await store.setSegmentOwnMedia(seg, fs);
+  };
+
+  const segStart = (idx: number) => project.segments.find((s) => s.index === idx)?.startTime ?? 0;
+
+  return (
+    <div className="h-full flex flex-col min-h-0 bg-ink-850">
+      <div className="flex items-center justify-between px-3 h-9 border-b border-ink-700 shrink-0">
+        <span className="nle-label">{t('Media')}</span>
+        <div className="flex items-center gap-0.5">
+          <IconBtn title={t('Add media')} onClick={addMedia} disabled={!project.segments.length}><Plus size={15} /></IconBtn>
+        </div>
+      </div>
+      <div className="p-2 space-y-2 border-b border-ink-700 shrink-0">
+        <div className="relative">
+          <Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-ink-400" />
+          <input className="nle-input pl-7 py-1 text-xs" placeholder={`${t('Search')} segments, keywords…`} value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <div className="flex gap-1 flex-wrap">
+          {([['all', 'All'], ['missing', `Missing${missing ? ` (${missing})` : ''}`], ['auto', 'Auto'], ['mine', 'Mine']] as const).map(([v, l]) => (
+            <button key={v} onClick={() => setFilter(v)}
+              className={`text-2xs px-2 py-0.5 rounded-full border ${filter === v ? 'border-accent text-white bg-accent-soft' : 'border-ink-600 text-ink-300 hover:text-white'}`}>{l}</button>
+          ))}
+        </div>
+        {missing > 0 && project.processed && (
+          <Btn size="sm" variant="subtle" className="w-full" onClick={() => run(-1, async () => { await store.fillMissingWithStock(); })} disabled={busySeg !== null}>
+            {busySeg === -1 ? <Loader2 size={12} className="animate-spin" /> : <ImageDown size={12} />} Find free images for {missing} empty segment{missing > 1 ? 's' : ''}
+          </Btn>
+        )}
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto p-2">
+        {!project.segments.length ? (
+          <p className="text-xs text-ink-400 p-2 leading-relaxed">No segments yet. Paste your script in the <b className="text-ink-200">Script</b> tab and press Process — or use <b className="text-ink-200">Auto build</b> for audio-only projects.</p>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5">
+            {segs.map((s) => {
+              const m = s.matchedMedia[0];
+              const url = m ? imageUrls.get(m.id) : undefined;
+              const isSel = selSeg === s.index || (!!m && selectedMediaId === m.id);
+              return (
+                <button key={s.id} title={s.text}
+                  onClick={() => { setSelSeg(s.index); onSelectMedia(m?.id); ph.seek(segStart(s.index) + 0.001); }}
+                  className={`group relative aspect-video rounded overflow-hidden border text-left ${isSel ? 'border-accent ring-1 ring-accent' : 'border-ink-600 hover:border-ink-400'} bg-ink-950`}>
+                  {url ? <img src={url} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" />
+                    : m?.kind === 'video' ? <div className="absolute inset-0 flex items-center justify-center text-sky-300"><FilmIcon size={18} /></div>
+                    : <div className="absolute inset-0 flex items-center justify-center text-amber-400/80"><AlertTriangle size={16} /></div>}
+                  <span className="absolute left-1 top-1 text-2xs font-bold text-white bg-black/70 rounded px-1">{s.index}</span>
+                  {m?.source && <span className="absolute left-1 bottom-1 text-2xs text-white bg-black/75 rounded px-1">Free • {m.source.provider.replace(' Commons', '')}</span>}
+                  {m?.generated && <span className="absolute right-1 top-1 text-2xs text-white bg-accent/85 rounded px-1">Card</span>}
+                  {m && !m.generated && !m.source && <span className="absolute right-1 top-1 text-2xs text-white bg-emerald-700/85 rounded px-1">Mine</span>}
+                  {s.matchedMedia.length > 1 && <span className="absolute right-1 bottom-1 text-2xs text-white bg-black/70 rounded px-1">+{s.matchedMedia.length - 1}</span>}
+                  {busySeg === s.index && <div className="absolute inset-0 bg-black/60 flex items-center justify-center"><Loader2 size={16} className="animate-spin text-white" /></div>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {selected && (
+        <div className="border-t border-ink-700 p-2.5 space-y-2 shrink-0 bg-ink-800">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-white">Segment {selected.index}</span>
+            <span className="text-2xs text-ink-400 font-mono">{(selected.endTime - selected.startTime).toFixed(2)}s</span>
+          </div>
+          <p className="text-2xs text-ink-300 line-clamp-3 leading-snug">{selected.text || <i>(no text)</i>}</p>
+          {selected.matchedMedia[0]?.source && (() => {
+            const src = selected.matchedMedia[0].source!;
+            return (
+              <div className="text-2xs text-ink-300 bg-ink-900 border border-ink-600 rounded px-2 py-1.5 space-y-0.5">
+                <div className="flex items-center gap-1"><span className="text-white font-medium">Free • {src.provider}</span>
+                  <button className="ml-auto text-accent hover:text-accent-hover" title="Open source page" onClick={() => window.open(src.url, '_blank')}><ExternalLink size={11} /></button></div>
+                <div>{src.license}{src.author ? ` · ${src.author}` : ''}</div>
+                {src.query && <div className="text-ink-400">search: “{src.query}”</div>}
+              </div>
+            );
+          })()}
+          <div className="flex gap-1">
+            <input className="nle-input py-1 text-xs" placeholder="Custom search (optional)" value={customQ} onChange={(e) => setCustomQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') run(selected.index, async () => { await store.refetchSegment(selected.index, customQ); }); }} />
+            <Btn size="sm" variant="primary" title="Find another free image for this segment" disabled={busySeg !== null}
+              onClick={() => run(selected.index, async () => { await store.refetchSegment(selected.index, customQ); })}>
+              <RefreshCw size={12} /> Re-fetch
+            </Btn>
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            <Btn size="sm" variant="subtle" title="Replace with your own image/video" disabled={busySeg !== null}
+              onClick={async () => { const f = await pickFiles('image/*,video/*'); if (f.length) run(selected.index, () => store.setSegmentOwnMedia(selected.index, f)); }}>
+              <Upload size={12} /> Mine
+            </Btn>
+            <Btn size="sm" variant="subtle" title="Simple text card from the segment's keywords (no AI, no GPU)" disabled={busySeg !== null}
+              onClick={() => run(selected.index, () => store.regenerateVisual(selected.index))}>
+              <Type size={12} /> Card
+            </Btn>
+            <Btn size="sm" variant="subtle" title="Remove (previous image extends over this segment)" disabled={busySeg !== null || !selected.matchedMedia.length}
+              onClick={() => run(selected.index, async () => { for (const m of selected.matchedMedia) await store.removeSegmentMedia(selected.index, m.id); })}>
+              <Trash2 size={12} /> Clear
+            </Btn>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

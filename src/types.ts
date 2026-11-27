@@ -37,6 +37,32 @@ export interface MediaItem {
   height?: number;
   /** cached object URL for preview */
   objectUrl?: string;
+  /** Set when the visual was generated in-app (optional text-card fallback). */
+  generated?: GeneratedVisual;
+  /** Free stock media: where it came from + licence (for attribution). */
+  source?: MediaSource;
+}
+
+export interface MediaSource {
+  /** 'Pexels' | 'Pixabay' | 'Wikimedia Commons' | 'Openverse' */
+  provider: string;
+  license: string;
+  /** page the media came from (attribution link) */
+  url: string;
+  author?: string;
+  /** the search query used */
+  query?: string;
+  /** direct file url (skipped on Re-fetch) */
+  fileUrl?: string;
+}
+
+/** An in-app generated visual (no stock sites, no licences). */
+export interface GeneratedVisual {
+  /** design id from lib/visuals.ts */
+  design: string;
+  keywords: string[];
+  /** variation seed so Regenerate gives a different look */
+  seed: number;
 }
 
 export interface Segment {
@@ -140,6 +166,139 @@ export interface VideoExportSettings {
   audioVolume?: number;
 }
 
+// ─── v2: captions, templates, colour, auto animation, audio mix ──
+
+export type CaptionPosition = 'bottom' | 'center' | 'top';
+
+export interface CaptionStyleDef {
+  id: string;
+  name: string;
+  font: string;
+  /** font size as a fraction of the frame's short side */
+  size: number;
+  weight: number;
+  color: string;
+  /** colour of the active / highlighted word */
+  highlight: string;
+  stroke: string;
+  strokeWidth: number;
+  bg: 'none' | 'box' | 'pill' | 'word';
+  bgColor: string;
+  position: CaptionPosition;
+  uppercase: boolean;
+  maxWords: number;
+  anim: 'none' | 'karaoke' | 'pop' | 'bounce' | 'fade' | 'typewriter' | 'glitch' | 'ticker' | 'word-pop';
+  shadow: boolean;
+  shadow3d?: boolean;
+  glow?: boolean;
+  gradient?: [string, string];
+  keywordColor?: string;
+  emoji?: boolean;
+  letterbox?: boolean;
+  italic?: boolean;
+  rtl?: boolean;
+}
+
+export interface CaptionSettings {
+  enabled: boolean;
+  styleId: string;
+  /** full custom style (used when styleId === 'custom') */
+  custom?: CaptionStyleDef;
+  /** overrides applied on top of the chosen preset */
+  overrides?: Partial<CaptionStyleDef>;
+  /** user edits to individual caption lines, keyed by line index */
+  edits?: Record<number, string>;
+  /** non-destructive find & replace applied to every caption */
+  replacements?: { find: string; replace: string }[];
+  /** whether animations run (off = static captions) */
+  animate?: boolean;
+}
+
+export type Easing = 'linear' | 'easeOut' | 'easeInOut' | 'back';
+
+export interface TemplateInstance {
+  id: string;
+  templateId: string;
+  /** timeline start (seconds, source time) */
+  start: number;
+  duration: number;
+  texts: Record<string, string>;
+  easing: Easing;
+  /** animation speed multiplier */
+  speed: number;
+}
+
+export type GradePresetId = 'none' | 'teal-orange' | 'vintage-film' | 'dark-moody' | 'golden-hour' | 'bw-archive' | 'sepia-1900' | 'cold-archive' | 'faded-70s';
+
+export interface GradeSettings {
+  preset: GradePresetId;
+  /** per-clip override keyed by media id */
+  perClip?: Record<string, GradePresetId>;
+  /** adapt exposure per clip from its brightness */
+  adaptive: boolean;
+  grain: boolean;
+  grainStrength: number;
+  vignette: boolean;
+  vignetteStrength: number;
+  /** 0–1 overall strength of the grade */
+  intensity: number;
+}
+
+export type AutoTransitionKind = 'auto' | 'crossfade' | 'zoom-cut' | 'film-burn' | 'slide' | 'none';
+
+export interface AutoAnimationSettings {
+  enabled: boolean;
+  kenBurns: boolean;
+  /** strength of the Ken Burns move 0.02–0.25 */
+  kenBurnsAmount: number;
+  punchIn: boolean;
+  transition: AutoTransitionKind;
+  transitionDuration: number;
+  /** style family picked from the template choice; drives 'auto' transitions */
+  style?: 'documentary' | 'true-crime' | 'ai-story' | 'energetic';
+}
+
+export interface AudioMixSettings {
+  /** voice gain multiplier (mirrors videoExport.audioVolume) */
+  voiceVolume: number;
+  musicBlobId?: string;
+  musicName?: string;
+  musicVolume: number;
+  duck: boolean;
+  /** 0–1 how much the music dips under the voice */
+  duckStrength: number;
+  sfx: {
+    whoosh: boolean; reveal: boolean; click: boolean; volume: number;
+    /** which built-in sound plays on segment cuts / template reveals / keyword pops */
+    onCut?: string; onTemplate?: string; onKeyword?: string;
+  };
+  /** SFX placed by hand on the SFX track (source seconds) */
+  sfxEvents?: { id: string; time: number; kind: string }[];
+  /** gentle hum/rumble clean on the voice */
+  noiseClean: boolean;
+}
+
+export interface SilenceSettings {
+  enabled: boolean;
+  thresholdDb: number;
+  minGap: number;
+  /** removed ranges in source seconds */
+  cuts: { start: number; end: number }[];
+}
+
+export interface Recipe {
+  id: string;
+  name: string;
+  createdAt: number;
+  captions?: CaptionSettings;
+  grade?: GradeSettings;
+  autoAnimation?: AutoAnimationSettings;
+  audioMix?: AudioMixSettings;
+  silence?: Omit<SilenceSettings, 'cuts'>;
+  videoExport?: VideoExportSettings;
+  templateStyle?: AutoAnimationSettings['style'];
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -163,6 +322,15 @@ export interface Project {
   transitions?: Record<string, ClipTransition>;
   /** Standalone MP4 export settings. */
   videoExport?: VideoExportSettings;
+  // ─── v2 ───
+  captions?: CaptionSettings;
+  templateInstances?: TemplateInstance[];
+  grade?: GradeSettings;
+  autoAnimation?: AutoAnimationSettings;
+  audioMix?: AudioMixSettings;
+  silence?: SilenceSettings;
+  /** true when the project was built from audio only (visuals generated in-app) */
+  autoMedia?: boolean;
 }
 
 export interface ProjectMeta {
@@ -213,4 +381,15 @@ export interface AppSettings {
   transitionDurations?: Record<string, number>;
   /** Folder where exported MP4s are saved (desktop app), remembered across projects. */
   exportFolder?: string;
+  /** Saved full-setup recipes. */
+  recipes?: Recipe[];
+  /** Saved custom caption styles. */
+  captionPresets?: CaptionStyleDef[];
+  /** Free stock media API keys (stored only on this PC). */
+  pexelsKey?: string;
+  pixabayKey?: string;
+  /** Audio-only: make a simple text card when no stock image is found (off = leave empty). */
+  textCardFallback?: boolean;
+  /** UI label language. */
+  uiLang?: 'en' | 'ur';
 }

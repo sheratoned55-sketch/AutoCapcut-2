@@ -101,6 +101,15 @@ const T: TransEntry[] = [
     { which: 'prev', alpha: 1, dx: 0, dy: -easeInOut(p), scale: 1 },
     { which: 'curr', alpha: 1, dx: 0, dy: 1 - easeInOut(p), scale: 1 },
   ]),
+  t('film-burn', 'Film Burn', ['Trending', 'Light'], 0.6, (p) => [
+    { which: 'prev', alpha: 1 - easeInOut(p), dx: 0, dy: 0, scale: 1 + 0.04 * p },
+    { which: 'curr', alpha: easeInOut(p), dx: 0, dy: 0, scale: lerp(1.04, 1, p) },
+  ]),
+  t('zoom-cut', 'Zoom Cut', ['Trending', 'Camera'], 0.3, (p) =>
+    p < 0.5
+      ? [{ which: 'prev', alpha: 1, dx: 0, dy: 0, scale: 1 + 0.35 * easeInOut(p * 2) }]
+      : [{ which: 'curr', alpha: 1, dx: 0, dy: 0, scale: lerp(1.25, 1, easeInOut((p - 0.5) * 2)) }],
+  ),
 ];
 
 function t(id: string, name: string, tags: string[], defaultDuration: number, fn: LayerFn): TransEntry {
@@ -139,6 +148,10 @@ export function transitionLayers(id: string, p: number): TransLayer[] {
 
 /** Some transitions flash a solid colour mid-way (e.g. fade to white). */
 export function transitionFlash(id: string, p: number): { color: string; alpha: number } | null {
+  if (id === 'film-burn') {
+    const a = Math.pow(1 - Math.abs(p - 0.5) * 2, 1.5) * 0.85;
+    return { color: '#ff8a2a', alpha: a };
+  }
   if (id === 'fade-white') {
     const a = 1 - Math.abs(p - 0.5) * 2; // peaks at p=0.5
     return { color: '#ffffff', alpha: a };

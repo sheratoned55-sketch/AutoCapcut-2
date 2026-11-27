@@ -30,15 +30,11 @@ function segColor(idx: number): string {
   return SEGMENT_COLORS[idx % SEGMENT_COLORS.length];
 }
 
-export function EditorScreen() {
+/** Script editor (paste/parse segments). Hosted in the editor's inspector. */
+export function ScriptTab() {
   const store = useStore();
   const { currentProject: project } = store;
-  const [activeTab, setActiveTab] = useState<'segments' | 'timeline' | 'animation' | 'preview' | 'export'>('segments');
   const [scriptText, setScriptText] = useState('');
-  const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
-
-  if (!project) return null;
-
   const [parseMode, setParseMode] = useState<'number' | 'blank' | null>(null);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [detectedCount, setDetectedCount] = useState<number | null>(null);
@@ -81,9 +77,9 @@ export function EditorScreen() {
   };
 
   const addSegment = () => {
-    const segs = [...project.segments, {
+    const segs = [...(project?.segments || []), {
       id: crypto.randomUUID(),
-      index: project.segments.length + 1,
+      index: (project?.segments || []).length + 1,
       text: '',
       startTime: 0,
       endTime: 0,
@@ -98,123 +94,40 @@ export function EditorScreen() {
   };
 
   const updateSegmentText = (id: string, text: string) => {
-    const segs = project.segments.map(s => s.id === id ? { ...s, text } : s);
+    const segs = (project?.segments || []).map(s => s.id === id ? { ...s, text } : s);
     store.updateSegments(segs);
   };
 
   const updateSegmentTime = (id: string, field: 'startTime' | 'endTime', value: number) => {
-    const segs = project.segments.map(s => s.id === id ? { ...s, [field]: value } : s);
+    const segs = (project?.segments || []).map(s => s.id === id ? { ...s, [field]: value } : s);
     store.updateSegments(segs);
   };
 
   const removeSegment = (id: string) => {
-    const segs = project.segments.filter(s => s.id !== id).map((s, i) => ({ ...s, index: i + 1 }));
+    const segs = (project?.segments || []).filter(s => s.id !== id).map((s, i) => ({ ...s, index: i + 1 }));
     store.updateSegments(segs);
   };
 
+  if (!project) return null;
   return (
-    <div className="min-h-screen bg-neutral-950 text-white flex flex-col">
-      <ExportOverlay />
-      {/* Top bar */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-800 bg-neutral-900">
-        <div className="flex items-center gap-3">
-          <button onClick={store.closeProject} className="text-neutral-400 hover:text-white transition-colors">
-            <ArrowLeft size={20} />
-          </button>
-          <h1 className="font-medium">{project.name}</h1>
-          <span className="text-[11px] text-neutral-500 border border-neutral-700 rounded px-1.5 py-0.5">v{__APP_VERSION__}</span>
-          {project.processed && (
-            <span className="flex items-center gap-1 text-xs text-green-400 bg-green-950/50 px-2 py-0.5 rounded-full">
-              <CheckCircle2 size={12} /> Ready
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {project.folders.mode === 'native' && (
-            <button
-              onClick={store.reconnectFolders}
-              className="flex items-center gap-1.5 text-sm text-neutral-400 hover:text-white bg-neutral-800 hover:bg-neutral-700 rounded-lg px-3 py-1.5 transition-colors"
-            >
-              <FolderOpen size={14} /> Reconnect
-            </button>
-          )}
-          <button
-            onClick={() => store.runPipeline()}
-            disabled={project.segments.length === 0}
-            className="flex items-center gap-1.5 text-sm bg-blue-600 hover:bg-blue-500 disabled:bg-neutral-700 disabled:text-neutral-500 text-white rounded-lg px-4 py-1.5 font-medium transition-colors"
-          >
-            <Play size={14} /> Process
-          </button>
-        </div>
-      </div>
-
-      {/* Pipeline progress */}
-      <PipelinePanel />
-
-      {/* Tabs */}
-      <div className="flex items-center gap-1 px-4 border-b border-neutral-800 bg-neutral-900 overflow-x-auto">
-        {([
-          { id: 'segments', label: 'Script', Icon: FileImage },
-          { id: 'timeline', label: 'Timeline', Icon: Clock },
-          { id: 'animation', label: 'Animation', Icon: Sparkles },
-          { id: 'preview', label: 'Preview', Icon: Play },
-          { id: 'export', label: 'Export', Icon: Download },
-        ] as const).map(({ id, label, Icon }) => (
-          <button
-            key={id}
-            onClick={() => setActiveTab(id)}
-            className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium transition-colors border-b-2 whitespace-nowrap ${
-              activeTab === id
-                ? 'text-white border-purple-500'
-                : 'text-neutral-400 border-transparent hover:text-neutral-200'
-            }`}
-          >
-            <Icon size={14} className={activeTab === id ? 'text-purple-400' : ''} /> {label}
-          </button>
-        ))}
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto">
-        {activeTab === 'segments' && (
-          <SegmentsPanel
-            scriptText={scriptText}
-            setScriptText={setScriptText}
-            onParse={handleParseScript}
-            onAdd={addSegment}
-            onUpdateText={updateSegmentText}
-            onUpdateTime={updateSegmentTime}
-            onRemove={removeSegment}
-            parseMode={parseMode}
-            detectedCount={detectedCount}
-            parseWarnings={parseWarnings}
-          />
-        )}
-        {activeTab === 'timeline' && (
-          <TimelinePanel
-            clips={project.clips}
-            segments={project.segments}
-            audioDuration={project.audioDuration}
-            selectedClip={selectedClip}
-            onSelectClip={setSelectedClip}
-          />
-        )}
-        {activeTab === 'animation' && <AnimationPanel />}
-        {activeTab === 'preview' && (
-          <PreviewPanel clips={project.clips} audioDuration={project.audioDuration} />
-        )}
-        {activeTab === 'export' && <ExportPanel />}
-      </div>
-
-      {/* Log panel */}
-      <LogPanel />
-    </div>
+    <SegmentsPanel
+      scriptText={scriptText}
+      setScriptText={setScriptText}
+      onParse={handleParseScript}
+      onAdd={addSegment}
+      onUpdateText={updateSegmentText}
+      onUpdateTime={updateSegmentTime}
+      onRemove={removeSegment}
+      parseMode={parseMode}
+      detectedCount={detectedCount}
+      parseWarnings={parseWarnings}
+    />
   );
 }
 
 // ─── Pipeline Panel ───────────────────────────────────────────
 
-function PipelinePanel() {
+export function PipelinePanel() {
   const { currentProject: project, runPipeline, skipTranscription } = useStore();
   if (!project) return null;
   const steps = project.pipelineSteps;
@@ -223,13 +136,13 @@ function PipelinePanel() {
   if (!hasActive && project.processed) return null;
 
   return (
-    <div className="px-4 py-3 border-b border-neutral-800 bg-neutral-900/50">
+    <div className="px-4 py-3 border-b border-ink-750 bg-ink-850/50">
       <div className="flex items-center gap-2 overflow-x-auto">
         {steps.map((step, i) => (
           <div key={step.key} className="flex items-center gap-2 shrink-0">
-            {i > 0 && <ChevronRight size={14} className="text-neutral-600" />}
+            {i > 0 && <ChevronRight size={14} className="text-ink-500" />}
             <div className="flex items-center gap-2">
-              {step.status === 'pending' && <div className="w-4 h-4 rounded-full border border-neutral-600" />}
+              {step.status === 'pending' && <div className="w-4 h-4 rounded-full border border-ink-500" />}
               {step.status === 'running' && <Loader2 size={16} className="text-blue-400 animate-spin" />}
               {step.status === 'done' && <CheckCircle2 size={16} className="text-green-400" />}
               {step.status === 'error' && <AlertCircle size={16} className="text-red-400" />}
@@ -237,16 +150,16 @@ function PipelinePanel() {
                 <span className={`text-xs font-medium ${
                   step.status === 'done' ? 'text-green-400' :
                   step.status === 'running' ? 'text-blue-400' :
-                  step.status === 'error' ? 'text-red-400' : 'text-neutral-500'
+                  step.status === 'error' ? 'text-red-400' : 'text-ink-400'
                 }`}>
                   {step.label}
                 </span>
                 {step.message && (
-                  <span className="text-[10px] text-neutral-500">{step.message}</span>
+                  <span className="text-[10px] text-ink-400">{step.message}</span>
                 )}
               </div>
               {step.status === 'running' && step.progress > 0 && (
-                <span className="text-[10px] text-neutral-400">{Math.round(step.progress)}%</span>
+                <span className="text-[10px] text-ink-300">{Math.round(step.progress)}%</span>
               )}
             </div>
             {step.status === 'error' && (
@@ -332,12 +245,12 @@ function SegmentsPanel(props: SegmentsPanelProps) {
   return (
     <div className="p-4 space-y-4">
       {/* Script input */}
-      <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4">
+      <div className="bg-ink-850 border border-ink-750 rounded-xl p-4">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-medium text-neutral-300">Script Input</h3>
+          <h3 className="text-sm font-medium text-ink-200">Script Input</h3>
           <button
             onClick={props.onParse}
-            className="text-xs bg-blue-600 hover:bg-blue-500 text-white rounded-lg px-3 py-1 font-medium transition-colors"
+            className="text-xs bg-accent hover:bg-accent-hover text-white rounded-lg px-3 py-1 font-medium transition-colors"
           >
             Parse
           </button>
@@ -346,16 +259,16 @@ function SegmentsPanel(props: SegmentsPanelProps) {
           value={props.scriptText}
           onChange={(e) => props.setScriptText(e.target.value)}
           placeholder={`Paste your script here.\n\nTwo modes (auto-detected):\n\n1. Numbered segments:\n1\nFirst paragraph text...\n2\nSecond paragraph text...\n\n2. Blank-line split:\nFirst paragraph.\n\nSecond paragraph.`}
-          className="w-full h-32 bg-neutral-800 border border-neutral-700 rounded-lg px-3 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-blue-500 resize-y"
+          className="w-full h-32 bg-ink-750 border border-ink-600 rounded-lg px-3 py-2 text-sm text-white placeholder-ink-400 focus:outline-none focus:border-accent resize-y"
         />
         <div className="flex items-center gap-3 mt-2 flex-wrap">
           {props.parseMode && (
-            <span className={`text-xs px-2 py-0.5 rounded-full ${props.parseMode === 'number' ? 'bg-blue-950/50 text-blue-300' : 'bg-neutral-800 text-neutral-400'}`}>
+            <span className={`text-xs px-2 py-0.5 rounded-full ${props.parseMode === 'number' ? 'bg-blue-950/50 text-blue-300' : 'bg-ink-750 text-ink-300'}`}>
               Mode: {props.parseMode === 'number' ? 'Number-split' : 'Blank-line'}
             </span>
           )}
           {props.detectedCount !== null && props.detectedCount > 0 && (
-            <span className="text-xs text-neutral-400">
+            <span className="text-xs text-ink-300">
               {props.detectedCount} segments detected (numbered 1 to {props.detectedCount})
             </span>
           )}
@@ -368,8 +281,8 @@ function SegmentsPanel(props: SegmentsPanelProps) {
         {props.parseMode === 'number' && props.detectedCount && props.detectedCount > 0 && (() => {
           const result = parseScriptFull(props.scriptText);
           return (
-            <div className="mt-2 bg-neutral-800/50 rounded-lg p-2 max-h-40 overflow-y-auto">
-              <pre className="text-xs text-neutral-400 whitespace-pre-wrap font-mono">{segmentPreview(result.segments)}</pre>
+            <div className="mt-2 bg-ink-750/50 rounded-lg p-2 max-h-40 overflow-y-auto">
+              <pre className="text-xs text-ink-300 whitespace-pre-wrap font-mono">{segmentPreview(result.segments)}</pre>
             </div>
           );
         })()}
@@ -377,16 +290,16 @@ function SegmentsPanel(props: SegmentsPanelProps) {
 
       {/* Per-image timing fix */}
       {project.segments.length > 0 && (
-        <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 space-y-2">
-          <h3 className="text-sm font-medium text-neutral-300 flex items-center gap-2">
+        <div className="bg-ink-850 border border-ink-750 rounded-xl p-4 space-y-2">
+          <h3 className="text-sm font-medium text-ink-200 flex items-center gap-2">
             <Clock size={14} /> Fix late images
           </h3>
-          <p className="text-xs text-neutral-500">
+          <p className="text-xs text-ink-400">
             Tick the images that appear late, set how many seconds late they are, then click the button.
             Selected images move earlier by that many seconds; images in the way adjust automatically.
           </p>
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs text-neutral-400">{selected.size} selected</span>
+            <span className="text-xs text-ink-300">{selected.size} selected</span>
             <button
               onClick={() => setSelected(new Set(project.segments.map((s) => s.id)))}
               className="text-xs text-blue-400 hover:text-blue-300"
@@ -395,25 +308,25 @@ function SegmentsPanel(props: SegmentsPanelProps) {
             </button>
             <button
               onClick={() => setSelected(new Set())}
-              className="text-xs text-neutral-400 hover:text-neutral-200"
+              className="text-xs text-ink-300 hover:text-ink-100"
             >
               Clear
             </button>
             <div className="flex items-center gap-1 ml-2">
-              <span className="text-xs text-neutral-400">Late by</span>
+              <span className="text-xs text-ink-300">Late by</span>
               <input
                 type="number"
                 step="0.5"
                 value={shiftSecs}
                 onChange={(e) => setShiftSecs(parseFloat(e.target.value) || 0)}
-                className="w-16 bg-neutral-800 border border-neutral-700 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-blue-500"
+                className="w-16 bg-ink-750 border border-ink-600 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-accent"
               />
-              <span className="text-xs text-neutral-400">sec</span>
+              <span className="text-xs text-ink-300">sec</span>
             </div>
             <button
               onClick={applyTimingFix}
               disabled={selected.size === 0}
-              className="text-xs bg-amber-600 hover:bg-amber-500 disabled:bg-neutral-700 disabled:text-neutral-500 text-white rounded-lg px-3 py-1.5 font-medium transition-colors"
+              className="text-xs bg-amber-600 hover:bg-amber-500 disabled:bg-ink-600 disabled:text-ink-400 text-white rounded-lg px-3 py-1.5 font-medium transition-colors"
             >
               Move selected earlier by {shiftSecs}s
             </button>
@@ -426,7 +339,7 @@ function SegmentsPanel(props: SegmentsPanelProps) {
         {project.segments.map((seg) => (
           <div
             key={seg.id}
-            className={`bg-neutral-900 border rounded-xl p-4 ${selected.has(seg.id) ? 'border-amber-500' : 'border-neutral-800'}`}
+            className={`bg-ink-850 border rounded-xl p-4 ${selected.has(seg.id) ? 'border-amber-500' : 'border-ink-750'}`}
             style={{ borderLeftColor: segColor(seg.index - 1), borderLeftWidth: 3 }}
           >
             <div className="flex items-start gap-3">
@@ -447,31 +360,31 @@ function SegmentsPanel(props: SegmentsPanelProps) {
                 <textarea
                   value={seg.text}
                   onChange={(e) => props.onUpdateText(seg.id, e.target.value)}
-                  className="w-full bg-transparent text-sm text-neutral-200 resize-none focus:outline-none border-none"
+                  className="w-full bg-transparent text-sm text-ink-100 resize-none focus:outline-none border-none"
                   rows={2}
                   placeholder="Segment text..."
                 />
                 <div className="flex items-center gap-3 mt-2 flex-wrap">
                   <div className="flex items-center gap-1">
-                    <Clock size={12} className="text-neutral-500" />
+                    <Clock size={12} className="text-ink-400" />
                     <input
                       type="number"
                       step="0.1"
                       value={seg.startTime.toFixed(1)}
                       onChange={(e) => props.onUpdateTime(seg.id, 'startTime', parseFloat(e.target.value) || 0)}
-                      className="w-16 bg-neutral-800 border border-neutral-700 rounded px-1.5 py-0.5 text-xs text-white focus:outline-none focus:border-blue-500"
+                      className="w-16 bg-ink-750 border border-ink-600 rounded px-1.5 py-0.5 text-xs text-white focus:outline-none focus:border-accent"
                     />
-                    <span className="text-neutral-500 text-xs">→</span>
+                    <span className="text-ink-400 text-xs">→</span>
                     <input
                       type="number"
                       step="0.1"
                       value={seg.endTime.toFixed(1)}
                       onChange={(e) => props.onUpdateTime(seg.id, 'endTime', parseFloat(e.target.value) || 0)}
-                      className="w-16 bg-neutral-800 border border-neutral-700 rounded px-1.5 py-0.5 text-xs text-white focus:outline-none focus:border-blue-500"
+                      className="w-16 bg-ink-750 border border-ink-600 rounded px-1.5 py-0.5 text-xs text-white focus:outline-none focus:border-accent"
                     />
                   </div>
                   {seg.matchedMedia.length > 0 && (
-                    <span className="text-xs text-neutral-400">
+                    <span className="text-xs text-ink-300">
                       {seg.matchedMedia.length} media: {seg.matchedMedia.map(m => m.kind).join(', ')}
                     </span>
                   )}
@@ -487,7 +400,7 @@ function SegmentsPanel(props: SegmentsPanelProps) {
                   )}
                   <button
                     onClick={() => props.onRemove(seg.id)}
-                    className="text-neutral-500 hover:text-red-400 transition-colors ml-auto"
+                    className="text-ink-400 hover:text-red-400 transition-colors ml-auto"
                   >
                     <X size={14} />
                   </button>
@@ -498,7 +411,7 @@ function SegmentsPanel(props: SegmentsPanelProps) {
         ))}
         <button
           onClick={props.onAdd}
-          className="w-full flex items-center justify-center gap-2 border border-dashed border-neutral-700 hover:border-neutral-500 rounded-xl py-3 text-sm text-neutral-400 hover:text-neutral-300 transition-colors"
+          className="w-full flex items-center justify-center gap-2 border border-dashed border-ink-600 hover:border-ink-400 rounded-xl py-3 text-sm text-ink-300 hover:text-ink-200 transition-colors"
         >
           <Plus size={16} /> Add Segment
         </button>
@@ -509,7 +422,7 @@ function SegmentsPanel(props: SegmentsPanelProps) {
 
 // ─── Shared media-URL resolver ────────────────────────────────
 
-async function resolveMediaBlob(project: any, media: { id: string; kind: string; blobId?: string; handlePath?: string }): Promise<Blob | null> {
+export async function resolveMediaBlob(project: any, media: { id: string; kind: string; blobId?: string; handlePath?: string }): Promise<Blob | null> {
   if (media.blobId) {
     const { getBlob } = await import('../lib/db');
     return (await getBlob(media.blobId)) || null;
@@ -530,7 +443,7 @@ async function resolveMediaBlob(project: any, media: { id: string; kind: string;
 }
 
 /** Lazily resolves object URLs for a set of image clips (for thumbnails/preview). */
-function useImageUrls(project: any, clips: Clip[]): Map<string, string> {
+export function useImageUrls(project: any, clips: Clip[]): Map<string, string> {
   const [urls, setUrls] = useState<Map<string, string>>(new Map());
   const created = useRef<string[]>([]);
   useEffect(() => {
@@ -638,27 +551,27 @@ interface TimelinePanelProps {
   onSelectClip: (c: Clip | null) => void;
 }
 
-function TimelinePanel({ clips, segments, audioDuration, selectedClip, onSelectClip }: TimelinePanelProps) {
+export function TimelinePanel({ clips, segments, audioDuration, selectedClip, onSelectClip }: TimelinePanelProps) {
   const totalDuration = audioDuration || clips.reduce((max, c) => Math.max(max, c.start + c.duration), 0);
   if (totalDuration === 0) {
-    return <div className="p-8 text-center text-neutral-500">Run the pipeline to see the timeline.</div>;
+    return <div className="p-8 text-center text-ink-400">Run the pipeline to see the timeline.</div>;
   }
 
   return (
     <div className="p-4 space-y-4">
       {/* Timeline track */}
-      <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4">
-        <h3 className="text-sm font-medium text-neutral-300 mb-3">Timeline</h3>
+      <div className="bg-ink-850 border border-ink-750 rounded-xl p-4">
+        <h3 className="text-sm font-medium text-ink-200 mb-3">Timeline</h3>
         {/* Time ruler */}
         <div className="relative h-5 mb-1">
-          <div className="absolute inset-0 flex justify-between text-[10px] text-neutral-500">
+          <div className="absolute inset-0 flex justify-between text-[10px] text-ink-400">
             {Array.from({ length: 6 }, (_, i) => (
               <span key={i}>{fmtTime((totalDuration / 5) * i)}</span>
             ))}
           </div>
         </div>
         {/* Video/image track */}
-        <div className="relative h-16 bg-neutral-800/50 rounded-lg overflow-hidden">
+        <div className="relative h-16 bg-ink-750/50 rounded-lg overflow-hidden">
           {clips.map((clip) => {
             const left = (clip.start / totalDuration) * 100;
             const width = (clip.duration / totalDuration) * 100;
@@ -667,7 +580,7 @@ function TimelinePanel({ clips, segments, audioDuration, selectedClip, onSelectC
               <div
                 key={clip.id}
                 onClick={() => onSelectClip(clip)}
-                className="absolute top-0 bottom-0 border-r border-neutral-900/50 cursor-pointer hover:brightness-125 transition-all flex items-center justify-center overflow-hidden"
+                className="absolute top-0 bottom-0 border-r border-ink-850/50 cursor-pointer hover:brightness-125 transition-all flex items-center justify-center overflow-hidden"
                 style={{
                   left: `${left}%`,
                   width: `${width}%`,
@@ -676,18 +589,18 @@ function TimelinePanel({ clips, segments, audioDuration, selectedClip, onSelectC
                 }}
               >
                 <div className="flex flex-col items-center px-1 min-w-0">
-                  {clip.isImage ? <FileImage size={12} className="text-neutral-300 shrink-0" /> : <FileVideo size={12} className="text-neutral-300 shrink-0" />}
-                  <span className="text-[9px] text-neutral-300 truncate">{clip.media.name}</span>
+                  {clip.isImage ? <FileImage size={12} className="text-ink-200 shrink-0" /> : <FileVideo size={12} className="text-ink-200 shrink-0" />}
+                  <span className="text-[9px] text-ink-200 truncate">{clip.media.name}</span>
                 </div>
               </div>
             );
           })}
         </div>
         {/* Audio track */}
-        <div className="relative h-8 bg-neutral-800/30 rounded-lg mt-1 flex items-center px-3">
-          <div className="text-xs text-neutral-400">Audio Track (Voiceover)</div>
-          <div className="flex-1 mx-3 h-2 bg-neutral-700 rounded-full" />
-          <span className="text-xs text-neutral-400">{fmtTime(totalDuration)}</span>
+        <div className="relative h-8 bg-ink-750/30 rounded-lg mt-1 flex items-center px-3">
+          <div className="text-xs text-ink-300">Audio Track (Voiceover)</div>
+          <div className="flex-1 mx-3 h-2 bg-ink-600 rounded-full" />
+          <span className="text-xs text-ink-300">{fmtTime(totalDuration)}</span>
         </div>
         {/* Segment markers */}
         <div className="relative h-4 mt-1">
@@ -697,7 +610,7 @@ function TimelinePanel({ clips, segments, audioDuration, selectedClip, onSelectC
               className="absolute top-0 bottom-0 w-0.5"
               style={{ left: `${(seg.startTime / totalDuration) * 100}%`, backgroundColor: segColor(seg.index - 1) }}
             >
-              <span className="text-[8px] text-neutral-400 absolute -left-2 top-0">{seg.index}</span>
+              <span className="text-[8px] text-ink-300 absolute -left-2 top-0">{seg.index}</span>
             </div>
           ))}
         </div>
@@ -705,29 +618,29 @@ function TimelinePanel({ clips, segments, audioDuration, selectedClip, onSelectC
 
       {/* Clip details */}
       {selectedClip && (
-        <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4">
-          <h3 className="text-sm font-medium text-neutral-300 mb-3">Clip Details</h3>
+        <div className="bg-ink-850 border border-ink-750 rounded-xl p-4">
+          <h3 className="text-sm font-medium text-ink-200 mb-3">Clip Details</h3>
           <div className="grid grid-cols-2 gap-3 text-sm">
-            <div><span className="text-neutral-500">File:</span> {selectedClip.media.name}</div>
-            <div><span className="text-neutral-500">Type:</span> {selectedClip.isImage ? 'Image' : 'Video'}</div>
-            <div><span className="text-neutral-500">Start:</span> {fmtTime(selectedClip.start)}</div>
-            <div><span className="text-neutral-500">Duration:</span> {fmtTime(selectedClip.duration)}</div>
-            <div><span className="text-neutral-500">Segment:</span> {selectedClip.segmentIndex}</div>
+            <div><span className="text-ink-400">File:</span> {selectedClip.media.name}</div>
+            <div><span className="text-ink-400">Type:</span> {selectedClip.isImage ? 'Image' : 'Video'}</div>
+            <div><span className="text-ink-400">Start:</span> {fmtTime(selectedClip.start)}</div>
+            <div><span className="text-ink-400">Duration:</span> {fmtTime(selectedClip.duration)}</div>
+            <div><span className="text-ink-400">Segment:</span> {selectedClip.segmentIndex}</div>
             {selectedClip.coveringMissing && <div className="text-yellow-500">Covers missing media</div>}
           </div>
         </div>
       )}
 
       {/* Segment summary */}
-      <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4">
-        <h3 className="text-sm font-medium text-neutral-300 mb-3">Segments</h3>
+      <div className="bg-ink-850 border border-ink-750 rounded-xl p-4">
+        <h3 className="text-sm font-medium text-ink-200 mb-3">Segments</h3>
         <div className="space-y-1">
           {segments.map((seg) => (
             <div key={seg.id} className="flex items-center gap-2 text-xs">
               <span className="w-6 font-mono" style={{ color: segColor(seg.index - 1) }}>{seg.index}</span>
-              <span className="text-neutral-400">{fmtTime(seg.startTime)} → {fmtTime(seg.endTime)}</span>
-              <span className="text-neutral-500 truncate flex-1">{seg.text.slice(0, 60)}...</span>
-              {seg.matchedMedia.length > 0 && <span className="text-neutral-400">{seg.matchedMedia.length} files</span>}
+              <span className="text-ink-300">{fmtTime(seg.startTime)} → {fmtTime(seg.endTime)}</span>
+              <span className="text-ink-400 truncate flex-1">{seg.text.slice(0, 60)}...</span>
+              {seg.matchedMedia.length > 0 && <span className="text-ink-300">{seg.matchedMedia.length} files</span>}
             </div>
           ))}
         </div>
@@ -735,12 +648,12 @@ function TimelinePanel({ clips, segments, audioDuration, selectedClip, onSelectC
 
       {/* Verification table */}
       {clips.length > 0 && (
-        <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4">
-          <h3 className="text-sm font-medium text-neutral-300 mb-3">Alignment Verification</h3>
+        <div className="bg-ink-850 border border-ink-750 rounded-xl p-4">
+          <h3 className="text-sm font-medium text-ink-200 mb-3">Alignment Verification</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
-                <tr className="text-neutral-500 border-b border-neutral-800">
+                <tr className="text-ink-400 border-b border-ink-750">
                   <th className="text-left py-1.5 px-2">Seg #</th>
                   <th className="text-left py-1.5 px-2">Audio Start</th>
                   <th className="text-left py-1.5 px-2">Audio End</th>
@@ -757,12 +670,12 @@ function TimelinePanel({ clips, segments, audioDuration, selectedClip, onSelectC
                   const match = Math.abs(imagesDur - spokenDur) < 0.01;
                   const isLowConf = seg.lowConfidence;
                   return (
-                    <tr key={seg.id} className="border-b border-neutral-800/50">
+                    <tr key={seg.id} className="border-b border-ink-750/50">
                       <td className="py-1.5 px-2 font-mono" style={{ color: segColor(seg.index - 1) }}>{seg.index}</td>
-                      <td className="py-1.5 px-2 text-neutral-400 font-mono">{fmtTime(seg.startTime)}</td>
-                      <td className="py-1.5 px-2 text-neutral-400 font-mono">{fmtTime(seg.endTime)}</td>
-                      <td className="py-1.5 px-2 text-neutral-400 font-mono">{spokenDur.toFixed(2)}s</td>
-                      <td className="py-1.5 px-2 text-neutral-400 font-mono">{imagesDur.toFixed(2)}s</td>
+                      <td className="py-1.5 px-2 text-ink-300 font-mono">{fmtTime(seg.startTime)}</td>
+                      <td className="py-1.5 px-2 text-ink-300 font-mono">{fmtTime(seg.endTime)}</td>
+                      <td className="py-1.5 px-2 text-ink-300 font-mono">{spokenDur.toFixed(2)}s</td>
+                      <td className="py-1.5 px-2 text-ink-300 font-mono">{imagesDur.toFixed(2)}s</td>
                       <td className="py-1.5 px-2">
                         {match ? (
                           <span className={`px-2 py-0.5 rounded text-xs ${isLowConf ? 'bg-yellow-950/50 text-yellow-400' : 'bg-green-950/50 text-green-400'}`}>
@@ -788,7 +701,7 @@ function TimelinePanel({ clips, segments, audioDuration, selectedClip, onSelectC
 
 // ─── Animation Panel ──────────────────────────────────────────
 
-function AnimationPanel() {
+export function AnimationPanel() {
   const store = useStore();
   const { currentProject: project, settings } = store;
 
@@ -827,9 +740,9 @@ function AnimationPanel() {
 
   if (!project.processed || imageClips.length === 0) {
     return (
-      <div className="p-8 text-center text-neutral-500">
-        <Sparkles size={28} className="mx-auto mb-2 text-neutral-600" />
-        Run <strong className="text-neutral-300">Process</strong> first. Once your images are matched to the audio,
+      <div className="p-8 text-center text-ink-400">
+        <Sparkles size={28} className="mx-auto mb-2 text-ink-500" />
+        Run <strong className="text-ink-200">Process</strong> first. Once your images are matched to the audio,
         come back here to add animations.
       </div>
     );
@@ -885,12 +798,12 @@ function AnimationPanel() {
   return (
     <div className="p-4 space-y-4">
       {/* Mode toggle */}
-      <div className="flex gap-1 bg-neutral-900 border border-neutral-800 rounded-xl p-1 w-fit">
+      <div className="flex gap-1 bg-ink-850 border border-ink-750 rounded-xl p-1 w-fit">
         {(['animate', 'transition'] as const).map((m) => (
           <button
             key={m}
             onClick={() => { setMode(m); setSelectedMedia(new Set()); }}
-            className={`px-5 py-1.5 text-sm font-medium rounded-lg transition-colors ${mode === m ? 'bg-purple-600 text-white' : 'text-neutral-400 hover:text-neutral-200'}`}
+            className={`px-5 py-1.5 text-sm font-medium rounded-lg transition-colors ${mode === m ? 'bg-purple-600 text-white' : 'text-ink-300 hover:text-ink-100'}`}
           >
             {m === 'animate' ? 'Animations' : 'Transitions'}
           </button>
@@ -899,19 +812,19 @@ function AnimationPanel() {
 
       {mode === 'animate' ? (<>
         {/* Intro */}
-        <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4">
+        <div className="bg-ink-850 border border-ink-750 rounded-xl p-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-medium text-neutral-200 flex items-center gap-2">
+            <h3 className="text-sm font-medium text-ink-100 flex items-center gap-2">
               <Sparkles size={16} className="text-purple-400" /> Animations
             </h3>
             <div className="flex items-center gap-3">
-              <span className="text-xs text-neutral-500">{animatedCount}/{imageClips.length} images animated</span>
+              <span className="text-xs text-ink-400">{animatedCount}/{imageClips.length} images animated</span>
               {animatedCount > 0 && (
                 <button onClick={() => store.clearAllAnimations()} className="text-xs text-red-400 hover:text-red-300">Clear all</button>
               )}
             </div>
           </div>
-          <p className="text-xs text-neutral-500 mt-1">
+          <p className="text-xs text-ink-400 mt-1">
             Built-in, professional animations — no CapCut needed. Star ⭐ favorites, set a duration (combos too),
             then apply to all images or the ones you select. Or build a <strong>sequence</strong> to spread different
             animations across your images in order.
@@ -920,11 +833,11 @@ function AnimationPanel() {
 
         {/* Category tabs + favorites */}
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex gap-1 bg-neutral-900 border border-neutral-800 rounded-xl p-1 w-fit">
+          <div className="flex gap-1 bg-ink-850 border border-ink-750 rounded-xl p-1 w-fit">
             <button
               onClick={() => setShowFavorites((v) => !v)}
               title="Favorites"
-              className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${showFavorites ? 'bg-yellow-500/20 text-yellow-300' : 'text-neutral-400 hover:text-neutral-200'}`}
+              className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${showFavorites ? 'bg-yellow-500/20 text-yellow-300' : 'text-ink-300 hover:text-ink-100'}`}
             >
               <Star size={14} className={showFavorites ? 'fill-yellow-400 text-yellow-400' : ''} />
             </button>
@@ -932,7 +845,7 @@ function AnimationPanel() {
               <button
                 key={c}
                 onClick={() => { setCategory(c); setShowFavorites(false); setSelectedAnimId(''); }}
-                className={`px-5 py-1.5 text-sm font-medium rounded-lg capitalize transition-colors ${!showFavorites && category === c ? 'bg-neutral-700 text-white' : 'text-neutral-400 hover:text-neutral-200'}`}
+                className={`px-5 py-1.5 text-sm font-medium rounded-lg capitalize transition-colors ${!showFavorites && category === c ? 'bg-ink-600 text-white' : 'text-ink-300 hover:text-ink-100'}`}
               >
                 {c}
               </button>
@@ -944,14 +857,14 @@ function AnimationPanel() {
         {!showFavorites && (
           <div className="flex gap-2 flex-wrap">
             {tags.map((t) => (
-              <button key={t} onClick={() => setTag(t)} className={`px-3 py-1 text-xs rounded-full border transition-colors ${tag === t ? 'bg-purple-600/30 border-purple-500 text-purple-200' : 'bg-neutral-800 border-neutral-700 text-neutral-400 hover:text-neutral-200'}`}>{t}</button>
+              <button key={t} onClick={() => setTag(t)} className={`px-3 py-1 text-xs rounded-full border transition-colors ${tag === t ? 'bg-purple-600/30 border-purple-500 text-purple-200' : 'bg-ink-750 border-ink-600 text-ink-300 hover:text-ink-100'}`}>{t}</button>
             ))}
           </div>
         )}
 
         {/* Animation grid */}
         {catalog.length === 0 ? (
-          <div className="text-xs text-neutral-500 py-6 text-center">
+          <div className="text-xs text-ink-400 py-6 text-center">
             {showFavorites ? 'No favorites yet — tap the ⭐ on any animation to add it here.' : 'No animations in this filter.'}
           </div>
         ) : (
@@ -959,19 +872,19 @@ function AnimationPanel() {
             {catalog.map((a) => (
               <div
                 key={a.id}
-                className={`group relative rounded-lg overflow-hidden border transition-all cursor-pointer ${selectedAnimId === a.id ? 'border-purple-500 ring-2 ring-purple-500/40' : 'border-neutral-800 hover:border-neutral-600'}`}
+                className={`group relative rounded-lg overflow-hidden border transition-all cursor-pointer ${selectedAnimId === a.id ? 'border-purple-500 ring-2 ring-purple-500/40' : 'border-ink-750 hover:border-ink-500'}`}
                 onClick={() => pickAnim(a.id)}
               >
                 <div className="aspect-square bg-black">
                   <AnimPreviewCanvas animId={a.id} imgUrl={firstImgUrl} size={96} />
                 </div>
-                <div className="px-1 py-1 text-[10px] text-neutral-300 truncate text-center bg-neutral-900">{a.name}</div>
+                <div className="px-1 py-1 text-[10px] text-ink-200 truncate text-center bg-ink-850">{a.name}</div>
                 <button
                   onClick={(e) => { e.stopPropagation(); store.toggleFavoriteAnimation(a.id); }}
                   title="Favorite"
                   className="absolute top-1 left-1 bg-black/60 rounded-full p-0.5 hover:bg-black/80"
                 >
-                  <Star size={11} className={favorites.has(a.id) ? 'fill-yellow-400 text-yellow-400' : 'text-neutral-300'} />
+                  <Star size={11} className={favorites.has(a.id) ? 'fill-yellow-400 text-yellow-400' : 'text-ink-200'} />
                 </button>
                 {selectedAnimId === a.id && (
                   <div className="absolute top-1 right-1 bg-purple-500 rounded-full p-0.5"><Check size={10} className="text-white" /></div>
@@ -982,56 +895,56 @@ function AnimationPanel() {
         )}
 
         {/* Duration + apply controls */}
-        <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 space-y-3">
+        <div className="bg-ink-850 border border-ink-750 rounded-xl p-4 space-y-3">
           <div className="flex items-center gap-4 flex-wrap">
             <div className="flex items-center gap-2">
-              <span className="text-xs text-neutral-400">Selected:</span>
+              <span className="text-xs text-ink-300">Selected:</span>
               <span className="text-sm text-white font-medium">{selectedAnimId ? animName(selectedAnimId) : 'None'}</span>
             </div>
             <label className={`flex items-center gap-2 ${fullDuration ? 'opacity-50' : ''}`}>
-              <span className="text-xs text-neutral-400">Duration</span>
+              <span className="text-xs text-ink-300">Duration</span>
               <input
                 type="number" step="0.1" min="0.1"
                 value={duration}
                 disabled={fullDuration}
                 onChange={(e) => setDuration(Math.max(0.1, parseFloat(e.target.value) || 0.1))}
-                className="w-20 bg-neutral-800 border border-neutral-700 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-purple-500 disabled:opacity-50"
+                className="w-20 bg-ink-750 border border-ink-600 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-accent disabled:opacity-50"
               />
-              <span className="text-xs text-neutral-500">sec</span>
+              <span className="text-xs text-ink-400">sec</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={fullDuration} onChange={(e) => setFullDuration(e.target.checked)} className="w-4 h-4 accent-purple-500" />
-              <span className="text-xs text-neutral-400">Full image duration</span>
+              <input type="checkbox" checked={fullDuration} onChange={(e) => setFullDuration(e.target.checked)} className="w-4 h-4 accent-[#7c5cff]" />
+              <span className="text-xs text-ink-300">Full image duration</span>
             </label>
             {/* Speed */}
             <div className="flex items-center gap-2">
-              <span className="text-xs text-neutral-400">Speed</span>
+              <span className="text-xs text-ink-300">Speed</span>
               <input
                 type="range" min="0.25" max="3" step="0.05" value={speed}
                 onChange={(e) => changeSpeed(parseFloat(e.target.value))}
-                className="w-28 accent-purple-500"
+                className="w-28 accent-[#7c5cff]"
               />
               <span className="text-xs text-white font-mono w-9 text-right">{speed.toFixed(2)}×</span>
-              <button onClick={() => changeSpeed(1)} title="Reset speed" className="text-[11px] text-neutral-400 hover:text-neutral-200 border border-neutral-700 rounded px-1.5 py-0.5">reset</button>
+              <button onClick={() => changeSpeed(1)} title="Reset speed" className="text-[11px] text-ink-300 hover:text-ink-100 border border-ink-600 rounded px-1.5 py-0.5">reset</button>
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <button onClick={applyAll} disabled={!currentAnim} className="text-xs bg-purple-600 hover:bg-purple-500 disabled:bg-neutral-700 disabled:text-neutral-500 text-white rounded-lg px-4 py-2 font-medium transition-colors">Apply to all images</button>
-            <button onClick={applySelected} disabled={!currentAnim || selectedMedia.size === 0} className="text-xs bg-neutral-700 hover:bg-neutral-600 disabled:bg-neutral-800 disabled:text-neutral-600 text-white rounded-lg px-4 py-2 font-medium transition-colors border border-neutral-600">Apply to {selectedMedia.size} selected</button>
-            <button onClick={addToSequence} disabled={!currentAnim} className="text-xs bg-neutral-700 hover:bg-neutral-600 disabled:bg-neutral-800 disabled:text-neutral-600 text-white rounded-lg px-3 py-2 font-medium transition-colors border border-neutral-600">+ Add to sequence</button>
-            <span className="mx-1 h-4 w-px bg-neutral-700" />
+            <button onClick={applyAll} disabled={!currentAnim} className="text-xs bg-accent hover:bg-accent-hover disabled:bg-ink-600 disabled:text-ink-400 text-white rounded-lg px-4 py-2 font-medium transition-colors">Apply to all images</button>
+            <button onClick={applySelected} disabled={!currentAnim || selectedMedia.size === 0} className="text-xs bg-ink-600 hover:bg-ink-500 disabled:bg-ink-750 disabled:text-ink-500 text-white rounded-lg px-4 py-2 font-medium transition-colors border border-ink-500">Apply to {selectedMedia.size} selected</button>
+            <button onClick={addToSequence} disabled={!currentAnim} className="text-xs bg-ink-600 hover:bg-ink-500 disabled:bg-ink-750 disabled:text-ink-500 text-white rounded-lg px-3 py-2 font-medium transition-colors border border-ink-500">+ Add to sequence</button>
+            <span className="mx-1 h-4 w-px bg-ink-600" />
             <button onClick={randomAll} title="Give every image a random animation from this tab" className="text-xs bg-fuchsia-700/70 hover:bg-fuchsia-600 text-white rounded-lg px-3 py-2 font-medium transition-colors">🎲 Randomize all</button>
-            <button onClick={randomSelected} disabled={selectedMedia.size === 0} className="text-xs bg-neutral-700 hover:bg-neutral-600 disabled:bg-neutral-800 disabled:text-neutral-600 text-white rounded-lg px-3 py-2 font-medium transition-colors border border-neutral-600">🎲 Random → {selectedMedia.size} selected</button>
-            <span className="mx-1 h-4 w-px bg-neutral-700" />
+            <button onClick={randomSelected} disabled={selectedMedia.size === 0} className="text-xs bg-ink-600 hover:bg-ink-500 disabled:bg-ink-750 disabled:text-ink-500 text-white rounded-lg px-3 py-2 font-medium transition-colors border border-ink-500">🎲 Random → {selectedMedia.size} selected</button>
+            <span className="mx-1 h-4 w-px bg-ink-600" />
             <button onClick={() => setSelectedMedia(new Set(imageClips.map((c) => c.media.id)))} className="text-xs text-blue-400 hover:text-blue-300">Select all ({imageClips.length})</button>
-            <button onClick={() => setSelectedMedia(new Set())} className="text-xs text-neutral-400 hover:text-neutral-200">Clear selection</button>
+            <button onClick={() => setSelectedMedia(new Set())} className="text-xs text-ink-300 hover:text-ink-100">Clear selection</button>
           </div>
 
           {/* Sequence builder */}
           {sequence.length > 0 && (
-            <div className="border-t border-neutral-800 pt-3 space-y-2">
+            <div className="border-t border-ink-750 pt-3 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs text-neutral-400">Sequence ({sequence.length}) — cycles across images in order</span>
+                <span className="text-xs text-ink-300">Sequence ({sequence.length}) — cycles across images in order</span>
                 <button onClick={() => setSequence([])} className="text-xs text-red-400 hover:text-red-300">Clear sequence</button>
               </div>
               <div className="flex gap-2 flex-wrap">
@@ -1043,8 +956,8 @@ function AnimationPanel() {
                 ))}
               </div>
               <div className="flex gap-2">
-                <button onClick={() => applySequence(false)} className="text-xs bg-purple-600 hover:bg-purple-500 text-white rounded-lg px-3 py-1.5 font-medium">Apply sequence to all</button>
-                <button onClick={() => applySequence(true)} disabled={selectedMedia.size === 0} className="text-xs bg-neutral-700 hover:bg-neutral-600 disabled:bg-neutral-800 disabled:text-neutral-600 text-white rounded-lg px-3 py-1.5 font-medium border border-neutral-600">Apply to {selectedMedia.size} selected</button>
+                <button onClick={() => applySequence(false)} className="text-xs bg-accent hover:bg-accent-hover text-white rounded-lg px-3 py-1.5 font-medium">Apply sequence to all</button>
+                <button onClick={() => applySequence(true)} disabled={selectedMedia.size === 0} className="text-xs bg-ink-600 hover:bg-ink-500 disabled:bg-ink-750 disabled:text-ink-500 text-white rounded-lg px-3 py-1.5 font-medium border border-ink-500">Apply to {selectedMedia.size} selected</button>
               </div>
             </div>
           )}
@@ -1054,20 +967,20 @@ function AnimationPanel() {
         <ImageClipGrid imageClips={imageClips} imageUrls={imageUrls} project={project} selectedMedia={selectedMedia} toggleSelect={toggleSelect} onClear={(id) => store.clearClipAnimations(id)} showAnim onAdjustSpeed={(id, f) => store.adjustClipSpeed(id, f)} onResetSpeed={(id) => store.resetClipSpeed(id)} />
       </>) : (<>
         {/* Transitions */}
-        <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4">
+        <div className="bg-ink-850 border border-ink-750 rounded-xl p-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-medium text-neutral-200 flex items-center gap-2"><Shuffle size={16} className="text-purple-400" /> Transitions</h3>
+            <h3 className="text-sm font-medium text-ink-100 flex items-center gap-2"><Shuffle size={16} className="text-purple-400" /> Transitions</h3>
             <div className="flex items-center gap-3">
-              <span className="text-xs text-neutral-500">{transCount}/{Math.max(0, imageClips.length - 1)} joins</span>
+              <span className="text-xs text-ink-400">{transCount}/{Math.max(0, imageClips.length - 1)} joins</span>
               {transCount > 0 && <button onClick={() => store.clearAllTransitions()} className="text-xs text-red-400 hover:text-red-300">Clear all</button>}
             </div>
           </div>
-          <p className="text-xs text-neutral-500 mt-1">A transition blends into an image from the one before it. The first image has no transition.</p>
+          <p className="text-xs text-ink-400 mt-1">A transition blends into an image from the one before it. The first image has no transition.</p>
         </div>
 
         <div className="flex gap-2 flex-wrap">
           {transitionTags().map((t) => (
-            <button key={t} onClick={() => setTransTag(t)} className={`px-3 py-1 text-xs rounded-full border transition-colors ${transTag === t ? 'bg-purple-600/30 border-purple-500 text-purple-200' : 'bg-neutral-800 border-neutral-700 text-neutral-400 hover:text-neutral-200'}`}>{t}</button>
+            <button key={t} onClick={() => setTransTag(t)} className={`px-3 py-1 text-xs rounded-full border transition-colors ${transTag === t ? 'bg-purple-600/30 border-purple-500 text-purple-200' : 'bg-ink-750 border-ink-600 text-ink-300 hover:text-ink-100'}`}>{t}</button>
           ))}
         </div>
 
@@ -1076,27 +989,27 @@ function AnimationPanel() {
             <button
               key={t.id}
               onClick={() => { setTransId(t.id); setTransDuration(settings?.transitionDurations?.[t.id] ?? transitionDefaultDuration(t.id)); }}
-              className={`relative rounded-lg border p-3 h-20 flex items-center justify-center text-center transition-all ${transId === t.id ? 'border-purple-500 ring-2 ring-purple-500/40 bg-purple-600/10' : 'border-neutral-800 hover:border-neutral-600 bg-neutral-900'}`}
+              className={`relative rounded-lg border p-3 h-20 flex items-center justify-center text-center transition-all ${transId === t.id ? 'border-purple-500 ring-2 ring-purple-500/40 bg-purple-600/10' : 'border-ink-750 hover:border-ink-500 bg-ink-850'}`}
             >
-              <span className="text-xs text-neutral-200">{t.name}</span>
+              <span className="text-xs text-ink-100">{t.name}</span>
               {transId === t.id && <div className="absolute top-1 right-1 bg-purple-500 rounded-full p-0.5"><Check size={10} className="text-white" /></div>}
             </button>
           ))}
         </div>
 
-        <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 space-y-3">
+        <div className="bg-ink-850 border border-ink-750 rounded-xl p-4 space-y-3">
           <div className="flex items-center gap-4 flex-wrap">
-            <div className="flex items-center gap-2"><span className="text-xs text-neutral-400">Selected:</span><span className="text-sm text-white font-medium">{transitionName(transId)}</span></div>
-            <label className="flex items-center gap-2"><span className="text-xs text-neutral-400">Duration</span>
-              <input type="number" step="0.1" min="0.1" value={transDuration} onChange={(e) => { const v = Math.max(0.1, parseFloat(e.target.value) || 0.1); setTransDuration(v); if (transId) store.setTransitionDuration(transId, v); }} className="w-20 bg-neutral-800 border border-neutral-700 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-purple-500" />
-              <span className="text-xs text-neutral-500">sec</span>
+            <div className="flex items-center gap-2"><span className="text-xs text-ink-300">Selected:</span><span className="text-sm text-white font-medium">{transitionName(transId)}</span></div>
+            <label className="flex items-center gap-2"><span className="text-xs text-ink-300">Duration</span>
+              <input type="number" step="0.1" min="0.1" value={transDuration} onChange={(e) => { const v = Math.max(0.1, parseFloat(e.target.value) || 0.1); setTransDuration(v); if (transId) store.setTransitionDuration(transId, v); }} className="w-20 bg-ink-750 border border-ink-600 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-accent" />
+              <span className="text-xs text-ink-400">sec</span>
             </label>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <button onClick={applyTransAll} disabled={!currentTrans} className="text-xs bg-purple-600 hover:bg-purple-500 disabled:bg-neutral-700 disabled:text-neutral-500 text-white rounded-lg px-4 py-2 font-medium transition-colors">Apply to all joins</button>
-            <button onClick={applyTransSelected} disabled={!currentTrans || selectedMedia.size === 0} className="text-xs bg-neutral-700 hover:bg-neutral-600 disabled:bg-neutral-800 disabled:text-neutral-600 text-white rounded-lg px-4 py-2 font-medium transition-colors border border-neutral-600">Apply to {selectedMedia.size} selected</button>
+            <button onClick={applyTransAll} disabled={!currentTrans} className="text-xs bg-accent hover:bg-accent-hover disabled:bg-ink-600 disabled:text-ink-400 text-white rounded-lg px-4 py-2 font-medium transition-colors">Apply to all joins</button>
+            <button onClick={applyTransSelected} disabled={!currentTrans || selectedMedia.size === 0} className="text-xs bg-ink-600 hover:bg-ink-500 disabled:bg-ink-750 disabled:text-ink-500 text-white rounded-lg px-4 py-2 font-medium transition-colors border border-ink-500">Apply to {selectedMedia.size} selected</button>
             <button onClick={() => setSelectedMedia(new Set(imageClips.slice(1).map((c) => c.media.id)))} className="text-xs text-blue-400 hover:text-blue-300">Select all</button>
-            <button onClick={() => setSelectedMedia(new Set())} className="text-xs text-neutral-400 hover:text-neutral-200">Clear</button>
+            <button onClick={() => setSelectedMedia(new Set())} className="text-xs text-ink-300 hover:text-ink-100">Clear</button>
           </div>
         </div>
 
@@ -1114,7 +1027,7 @@ function ImageClipGrid({ imageClips, imageUrls, project, selectedMedia, toggleSe
 }) {
   return (
     <div className="space-y-2">
-      <h3 className="text-sm font-medium text-neutral-300">Images ({imageClips.length})</h3>
+      <h3 className="text-sm font-medium text-ink-200">Images ({imageClips.length})</h3>
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
         {imageClips.map((clip) => {
           const cfg = project.clipAnimations?.[clip.media.id];
@@ -1124,21 +1037,21 @@ function ImageClipGrid({ imageClips, imageUrls, project, selectedMedia, toggleSe
           const url = imageUrls.get(clip.media.id);
           const hasTrans = trans && trans.transId && trans.transId !== TRANS_NONE_ID;
           return (
-            <div key={clip.media.id} className={`rounded-lg overflow-hidden border transition-all ${over ? 'border-red-500 ring-2 ring-red-500/40' : isSel ? 'border-purple-500' : 'border-neutral-800'}`}>
+            <div key={clip.media.id} className={`rounded-lg overflow-hidden border transition-all ${over ? 'border-red-500 ring-2 ring-red-500/40' : isSel ? 'border-purple-500' : 'border-ink-750'}`}>
               <button onClick={() => toggleSelect(clip.media.id)} className="block w-full relative aspect-video bg-black">
-                {url ? <img src={url} className="w-full h-full object-cover" alt="" /> : <div className="w-full h-full bg-neutral-800" />}
+                {url ? <img src={url} className="w-full h-full object-cover" alt="" /> : <div className="w-full h-full bg-ink-750" />}
                 <span className="absolute top-1 left-1 bg-black/70 text-white text-[10px] rounded px-1.5 py-0.5">#{clip.segmentIndex}</span>
                 {isSel && <span className="absolute top-1 right-1 bg-purple-500 rounded-full p-0.5"><Check size={10} className="text-white" /></span>}
-                <span className="absolute bottom-1 right-1 bg-black/70 text-neutral-300 text-[10px] rounded px-1 py-0.5">{clip.duration.toFixed(1)}s</span>
+                <span className="absolute bottom-1 right-1 bg-black/70 text-ink-200 text-[10px] rounded px-1 py-0.5">{clip.duration.toFixed(1)}s</span>
               </button>
-              <div className="px-2 py-1.5 bg-neutral-900 space-y-1">
+              <div className="px-2 py-1.5 bg-ink-850 space-y-1">
                 <div className="flex flex-wrap gap-1">
                   {showAnim && cfg?.combo && <AnimTag label={`◆ ${animName(cfg.combo.animId)}`} />}
                   {showAnim && cfg?.in && <AnimTag label={`▸ ${animName(cfg.in.animId)}`} />}
                   {showAnim && cfg?.out && <AnimTag label={`◂ ${animName(cfg.out.animId)}`} />}
-                  {showAnim && !hasAnimation(cfg) && <span className="text-[10px] text-neutral-600">No animation</span>}
+                  {showAnim && !hasAnimation(cfg) && <span className="text-[10px] text-ink-500">No animation</span>}
                   {showTrans && hasTrans && <AnimTag label={`⇥ ${transitionName(trans.transId)}`} />}
-                  {showTrans && !hasTrans && <span className="text-[10px] text-neutral-600">No transition</span>}
+                  {showTrans && !hasTrans && <span className="text-[10px] text-ink-500">No transition</span>}
                 </div>
                 {over && (
                   <div className="flex items-center gap-1 text-[10px] text-red-400">
@@ -1147,15 +1060,15 @@ function ImageClipGrid({ imageClips, imageUrls, project, selectedMedia, toggleSe
                 )}
                 {showAnim && hasAnimation(cfg) && onAdjustSpeed && (
                   <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-neutral-500">Speed</span>
-                    <button onClick={() => onAdjustSpeed(clip.media.id, 1 / 1.25)} className="text-[11px] leading-none text-neutral-300 hover:text-white border border-neutral-700 rounded w-5 h-5">−</button>
-                    <span className="text-[10px] text-neutral-300 font-mono w-9 text-center">{((cfg?.combo?.speed || cfg?.in?.speed || cfg?.out?.speed || 1)).toFixed(2)}×</span>
-                    <button onClick={() => onAdjustSpeed(clip.media.id, 1.25)} className="text-[11px] leading-none text-neutral-300 hover:text-white border border-neutral-700 rounded w-5 h-5">+</button>
-                    <button onClick={() => onResetSpeed && onResetSpeed(clip.media.id)} className="text-[10px] text-neutral-500 hover:text-neutral-200 ml-1">reset</button>
+                    <span className="text-[10px] text-ink-400">Speed</span>
+                    <button onClick={() => onAdjustSpeed(clip.media.id, 1 / 1.25)} className="text-[11px] leading-none text-ink-200 hover:text-white border border-ink-600 rounded w-5 h-5">−</button>
+                    <span className="text-[10px] text-ink-200 font-mono w-9 text-center">{((cfg?.combo?.speed || cfg?.in?.speed || cfg?.out?.speed || 1)).toFixed(2)}×</span>
+                    <button onClick={() => onAdjustSpeed(clip.media.id, 1.25)} className="text-[11px] leading-none text-ink-200 hover:text-white border border-ink-600 rounded w-5 h-5">+</button>
+                    <button onClick={() => onResetSpeed && onResetSpeed(clip.media.id)} className="text-[10px] text-ink-400 hover:text-ink-100 ml-1">reset</button>
                   </div>
                 )}
                 {((showAnim && hasAnimation(cfg)) || (showTrans && hasTrans)) && (
-                  <button onClick={() => onClear(clip.media.id)} className="text-[10px] text-neutral-500 hover:text-red-400">Remove</button>
+                  <button onClick={() => onClear(clip.media.id)} className="text-[10px] text-ink-400 hover:text-red-400">Remove</button>
                 )}
               </div>
             </div>
@@ -1457,7 +1370,7 @@ function PreviewPanel({ clips, audioDuration }: { clips: Clip[]; audioDuration: 
   }, []);
 
   if (clips.length === 0) {
-    return <div className="p-8 text-center text-neutral-500">Run the pipeline to see the preview.</div>;
+    return <div className="p-8 text-center text-ink-400">Run the pipeline to see the preview.</div>;
   }
 
   // Part summary
@@ -1478,7 +1391,7 @@ function PreviewPanel({ clips, audioDuration }: { clips: Clip[]; audioDuration: 
           </div>
         )}
         {partUrls.length === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center text-neutral-500">
+          <div className="absolute inset-0 flex items-center justify-center text-ink-400">
             Loading audio...
           </div>
         )}
@@ -1486,17 +1399,17 @@ function PreviewPanel({ clips, audioDuration }: { clips: Clip[]; audioDuration: 
 
       {/* Part summary */}
       {partSummary && (
-        <div className="bg-neutral-900 border border-neutral-800 rounded-lg px-3 py-2 text-xs text-neutral-300 font-mono">
+        <div className="bg-ink-850 border border-ink-750 rounded-lg px-3 py-2 text-xs text-ink-200 font-mono">
           {partSummary}
         </div>
       )}
 
       {/* Transport controls */}
-      <div className="flex items-center gap-3 bg-neutral-900 border border-neutral-800 rounded-xl px-4 py-3">
+      <div className="flex items-center gap-3 bg-ink-850 border border-ink-750 rounded-xl px-4 py-3">
         <button onClick={handlePlayPause} className="text-white hover:text-blue-400 transition-colors">
           {playing ? <Pause size={20} /> : <Play size={20} />}
         </button>
-        <span className="text-xs text-neutral-400 font-mono">{fmtTime(currentTime)}</span>
+        <span className="text-xs text-ink-300 font-mono">{fmtTime(currentTime)}</span>
         <input
           type="range"
           min={0}
@@ -1504,9 +1417,9 @@ function PreviewPanel({ clips, audioDuration }: { clips: Clip[]; audioDuration: 
           step={0.1}
           value={currentTime}
           onChange={(e) => handleSeek(parseFloat(e.target.value))}
-          className="flex-1 accent-blue-500"
+          className="flex-1 accent-[#7c5cff]"
         />
-        <span className="text-xs text-neutral-400 font-mono">{fmtTime(audioDuration)}</span>
+        <span className="text-xs text-ink-300 font-mono">{fmtTime(audioDuration)}</span>
       </div>
 
       <audio ref={audioRef} src={partUrls[0] || undefined} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => {
@@ -1522,7 +1435,7 @@ function PreviewPanel({ clips, audioDuration }: { clips: Clip[]; audioDuration: 
 
       {/* Current clip info */}
       {currentClip && (
-        <div className="text-xs text-neutral-400">
+        <div className="text-xs text-ink-300">
           Playing: {currentClip.media.name} (Segment {currentClip.segmentIndex}) — Part {currentPart + 1}
         </div>
       )}
@@ -1532,7 +1445,7 @@ function PreviewPanel({ clips, audioDuration }: { clips: Clip[]; audioDuration: 
 
 // ─── Standalone MP4 export ────────────────────────────────────
 
-function VideoExportSection() {
+export function VideoExportSection() {
   const store = useStore();
   const { currentProject: project } = store;
   const [resolution, setResolution] = useState<ResolutionPreset>('1080p');
@@ -1563,20 +1476,20 @@ function VideoExportSection() {
   const dims = frameDims(resolution, aspectRatio);
 
   return (
-    <div className="bg-neutral-900 border border-purple-800/50 rounded-xl p-5 space-y-3">
-      <h3 className="text-sm font-medium text-neutral-200 flex items-center gap-2">
+    <div className="bg-ink-850 border border-purple-800/50 rounded-xl p-5 space-y-3">
+      <h3 className="text-sm font-medium text-ink-100 flex items-center gap-2">
         <Film size={16} className="text-purple-400" /> Export Video (MP4) — no CapCut needed
       </h3>
-      <p className="text-xs text-neutral-500">
+      <p className="text-xs text-ink-400">
         Renders your images, audio, animations and transitions straight to an MP4 file on your PC.
       </p>
       <div className="flex items-center gap-4 flex-wrap">
         <div>
-          <label className="block text-xs text-neutral-400 mb-1">Resolution</label>
+          <label className="block text-xs text-ink-300 mb-1">Resolution</label>
           <select
             value={resolution}
             onChange={(e) => setResolution(e.target.value as ResolutionPreset)}
-            className="bg-neutral-800 border border-neutral-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500"
+            className="bg-ink-750 border border-ink-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent"
           >
             {(Object.keys(RESOLUTIONS) as ResolutionPreset[]).map((r) => (
               <option key={r} value={r}>{RESOLUTIONS[r].label}</option>
@@ -1584,11 +1497,11 @@ function VideoExportSection() {
           </select>
         </div>
         <div>
-          <label className="block text-xs text-neutral-400 mb-1">Aspect ratio</label>
+          <label className="block text-xs text-ink-300 mb-1">Aspect ratio</label>
           <select
             value={aspectRatio}
             onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
-            className="bg-neutral-800 border border-neutral-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500"
+            className="bg-ink-750 border border-ink-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent"
           >
             {(['16:9', '9:16', '1:1', '4:3'] as AspectRatio[]).map((r) => (
               <option key={r} value={r}>{r}{r === '16:9' ? ' (landscape)' : r === '9:16' ? ' (vertical)' : r === '1:1' ? ' (square)' : ''}</option>
@@ -1596,11 +1509,11 @@ function VideoExportSection() {
           </select>
         </div>
         <div>
-          <label className="block text-xs text-neutral-400 mb-1">Image fit</label>
+          <label className="block text-xs text-ink-300 mb-1">Image fit</label>
           <select
             value={imageFit}
             onChange={(e) => setImageFit(e.target.value as ImageFit)}
-            className="bg-neutral-800 border border-neutral-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500"
+            className="bg-ink-750 border border-ink-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent"
           >
             <option value="cover">Cover (fill, may crop)</option>
             <option value="contain">Contain (fit, may letterbox)</option>
@@ -1608,14 +1521,14 @@ function VideoExportSection() {
           </select>
         </div>
         <div>
-          <label className="block text-xs text-neutral-400 mb-1">Frame rate</label>
+          <label className="block text-xs text-ink-300 mb-1">Frame rate</label>
           <div className="flex gap-1">
             {([30, 60] as const).map((f) => (
               <button
                 key={f}
                 onClick={() => setFps(f)}
                 className={`px-4 py-2 text-sm rounded-lg border transition-colors ${
-                  fps === f ? 'bg-purple-600 border-purple-500 text-white' : 'bg-neutral-800 border-neutral-600 text-neutral-300 hover:bg-neutral-700'
+                  fps === f ? 'bg-purple-600 border-purple-500 text-white' : 'bg-ink-750 border-ink-500 text-ink-200 hover:bg-ink-600'
                 }`}
               >
                 {f} fps
@@ -1624,15 +1537,15 @@ function VideoExportSection() {
           </div>
         </div>
         <div>
-          <label className="block text-xs text-neutral-400 mb-1">Voice volume</label>
+          <label className="block text-xs text-ink-300 mb-1">Voice volume</label>
           <div className="flex items-center gap-2 h-[38px]">
             <input
               type="range" min="0" max="3" step="0.1" value={audioVolume}
               onChange={(e) => setAudioVolume(parseFloat(e.target.value))}
-              className="w-32 accent-purple-500"
+              className="w-32 accent-[#7c5cff]"
             />
             <span className="text-xs text-white font-mono w-10 text-right tabular-nums">{Math.round(audioVolume * 100)}%</span>
-            {audioVolume !== 1 && <button onClick={() => setAudioVolume(1)} className="text-[11px] text-neutral-400 hover:text-neutral-200 border border-neutral-700 rounded px-1.5 py-0.5">reset</button>}
+            {audioVolume !== 1 && <button onClick={() => setAudioVolume(1)} className="text-[11px] text-ink-300 hover:text-ink-100 border border-ink-600 rounded px-1.5 py-0.5">reset</button>}
           </div>
         </div>
       </div>
@@ -1640,9 +1553,9 @@ function VideoExportSection() {
         const estBytes = estimateExportBytes(resolution, project.audioDuration || 0);
         const big = estBytes > 2 * 1_073_741_824;
         return (
-          <div className="text-xs text-neutral-500">
-            Output: <span className="text-neutral-300 font-mono">{dims.w}×{dims.h}</span> @ {fps}fps ·
-            estimated size <span className={`font-mono ${big ? 'text-amber-400' : 'text-neutral-300'}`}>≈ {formatBytes(estBytes)}</span>
+          <div className="text-xs text-ink-400">
+            Output: <span className="text-ink-200 font-mono">{dims.w}×{dims.h}</span> @ {fps}fps ·
+            estimated size <span className={`font-mono ${big ? 'text-amber-400' : 'text-ink-200'}`}>≈ {formatBytes(estBytes)}</span>
             {big && (
               <span className="block text-amber-400 mt-0.5">
                 ⚠ Large file — make sure your drive has this much free space, or choose <strong>720p / 480p</strong> for a much smaller file.
@@ -1654,38 +1567,38 @@ function VideoExportSection() {
 
       {/* Save folder */}
       {store.nativeExport ? (
-        <div className="flex items-center gap-2 flex-wrap bg-neutral-800/40 border border-neutral-700 rounded-lg px-3 py-2">
-          <FolderOpen size={14} className="text-neutral-400 shrink-0" />
-          <span className="text-xs text-neutral-400">Save to:</span>
+        <div className="flex items-center gap-2 flex-wrap bg-ink-750/40 border border-ink-600 rounded-lg px-3 py-2">
+          <FolderOpen size={14} className="text-ink-300 shrink-0" />
+          <span className="text-xs text-ink-300">Save to:</span>
           <code className="text-xs text-blue-300 font-mono truncate max-w-[60%]">{store.videoExportFolder || '(default: Videos folder)'}</code>
-          <button onClick={() => store.pickVideoExportFolder()} className="text-xs bg-neutral-700 hover:bg-neutral-600 text-white rounded px-2 py-1 ml-auto">Change…</button>
+          <button onClick={() => store.pickVideoExportFolder()} className="text-xs bg-ink-600 hover:bg-ink-500 text-white rounded px-2 py-1 ml-auto">Change…</button>
         </div>
       ) : (
-        <p className="text-xs text-neutral-500">Saves to your browser's Downloads folder. (Use the desktop app to choose a folder.)</p>
+        <p className="text-xs text-ink-400">Saves to your browser's Downloads folder. (Use the desktop app to choose a folder.)</p>
       )}
 
       <button
         onClick={handleExport}
         disabled={!project.processed || project.clips.length === 0 || exporting}
-        className="flex items-center gap-2 bg-purple-600 hover:bg-purple-500 disabled:bg-neutral-700 disabled:text-neutral-500 text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors"
+        className="flex items-center gap-2 bg-accent hover:bg-accent-hover disabled:bg-ink-600 disabled:text-ink-400 text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors"
       >
         {exporting ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
         {exporting ? 'Exporting…' : `Export ${res.label} MP4`}
       </button>
-      {exporting && <p className="text-xs text-neutral-400">Export runs in the background — you can switch tabs or minimize. Progress is shown at the top.</p>}
+      {exporting && <p className="text-xs text-ink-300">Export runs in the background — you can switch tabs or minimize. Progress is shown at the top.</p>}
       {!project.processed && <p className="text-xs text-yellow-500">Run the Process pipeline first.</p>}
     </div>
   );
 }
 
 // Global export overlay — visible on every tab while a render is running.
-function ExportOverlay() {
+export function ExportOverlay() {
   const { videoExportState: st, cancelVideoExport, revealLastExport, nativeExport } = useStore();
   if (!st) return null;
   const pct = Math.round(st.progress * 100);
   return (
     <div className="fixed inset-x-0 top-0 z-50 flex justify-center px-4 pointer-events-none">
-      <div className="mt-3 w-full max-w-md bg-neutral-900/95 backdrop-blur border border-neutral-700 rounded-xl shadow-2xl p-4 pointer-events-auto">
+      <div className="mt-3 w-full max-w-md bg-ink-850/95 backdrop-blur border border-ink-600 rounded-xl shadow-2xl p-4 pointer-events-auto">
         {st.error ? (
           <div className="flex items-start gap-2 text-sm text-red-300">
             <AlertOctagon size={16} className="mt-0.5 shrink-0" />
@@ -1694,21 +1607,21 @@ function ExportOverlay() {
         ) : st.done ? (
           <div className="flex items-center justify-between gap-2 text-sm text-green-300">
             <span className="flex items-center gap-2 min-w-0"><CheckCircle2 size={16} className="shrink-0" /> <span className="truncate">{st.message}</span></span>
-            {nativeExport && <button onClick={revealLastExport} className="text-xs bg-neutral-700 hover:bg-neutral-600 text-white rounded px-2 py-1 shrink-0">Open folder</button>}
+            {nativeExport && <button onClick={revealLastExport} className="text-xs bg-ink-600 hover:bg-ink-500 text-white rounded px-2 py-1 shrink-0">Open folder</button>}
           </div>
         ) : (
           <>
             <div className="flex items-center justify-between mb-2">
-              <span className="flex items-center gap-2 text-sm font-medium text-neutral-100">
+              <span className="flex items-center gap-2 text-sm font-medium text-ink-100">
                 <Film size={15} className="text-purple-400" /> Exporting video
               </span>
-              <span className="text-xs text-neutral-400 font-mono tabular-nums">{pct}%</span>
+              <span className="text-xs text-ink-300 font-mono tabular-nums">{pct}%</span>
             </div>
-            <div className="h-2 bg-neutral-800 rounded-full overflow-hidden">
-              <div className="h-full bg-gradient-to-r from-purple-500 to-fuchsia-400 transition-all" style={{ width: `${pct}%` }} />
+            <div className="h-2 bg-ink-750 rounded-full overflow-hidden">
+              <div className="h-full bg-accent transition-all" style={{ width: `${pct}%` }} />
             </div>
             <div className="flex items-center justify-between mt-2">
-              <span className="text-xs text-neutral-400 truncate pr-2">{st.message}</span>
+              <span className="text-xs text-ink-300 truncate pr-2">{st.message}</span>
               <button onClick={cancelVideoExport} className="text-xs text-red-400 hover:text-red-300 shrink-0">Cancel</button>
             </div>
           </>
@@ -1720,7 +1633,7 @@ function ExportOverlay() {
 
 // ─── Export Panel ────────────────────────────────────────────
 
-function ExportPanel() {
+export function ExportPanel() {
   const { currentProject: project, exportDraft, exportFallback, importTemplate, templates, removeTemplate, settings, saveSettings, addLog, simulateTestExport } = useStore();
   const [draftsRoot, setDraftsRoot] = useState('');
   const [username, setUsername] = useState('');
@@ -1832,18 +1745,18 @@ function ExportPanel() {
       <VideoExportSection />
 
       {/* Template import section (optional CapCut path) */}
-      <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-3">
-        <h3 className="text-sm font-medium text-neutral-300 flex items-center gap-2">
+      <div className="bg-ink-850 border border-ink-750 rounded-xl p-5 space-y-3">
+        <h3 className="text-sm font-medium text-ink-200 flex items-center gap-2">
           <Upload size={16} /> CapCut Template (optional)
         </h3>
-        <p className="text-xs text-neutral-500">
+        <p className="text-xs text-ink-400">
           For guaranteed compatibility with your CapCut version, import a template draft created by your own CapCut.
           Open CapCut Desktop, create a new empty project (add one image, one video, one audio), close CapCut, then select that draft's folder.
         </p>
         <button
           onClick={handleImportTemplate}
           disabled={importing}
-          className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:bg-neutral-700 text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors"
+          className="flex items-center gap-2 bg-accent hover:bg-accent-hover disabled:bg-ink-600 text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors"
         >
           {importing ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
           Import CapCut Template
@@ -1851,12 +1764,12 @@ function ExportPanel() {
 
         {templates.length > 0 && (
           <div className="space-y-2">
-            <label className="block text-xs text-neutral-400">Active template:</label>
+            <label className="block text-xs text-ink-300">Active template:</label>
             <div className="flex items-center gap-2">
               <select
                 value={selectedTemplateId}
                 onChange={(e) => setSelectedTemplateId(e.target.value)}
-                className="flex-1 bg-neutral-800 border border-neutral-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                className="flex-1 bg-ink-750 border border-ink-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent"
               >
                 {templates.map(t => (
                   <option key={t.id} value={t.id}>{t.name}</option>
@@ -1887,8 +1800,8 @@ function ExportPanel() {
       </div>
 
       {/* Transcription settings */}
-      <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-3">
-        <h3 className="text-sm font-medium text-neutral-300 flex items-center gap-2">
+      <div className="bg-ink-850 border border-ink-750 rounded-xl p-5 space-y-3">
+        <h3 className="text-sm font-medium text-ink-200 flex items-center gap-2">
           <Settings size={16} /> Transcription
         </h3>
         <div className="flex gap-2">
@@ -1897,7 +1810,7 @@ function ExportPanel() {
             className={`flex-1 rounded-lg px-3 py-2 text-sm border transition-colors ${
               transMode === 'online'
                 ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-neutral-800 border-neutral-600 text-neutral-300 hover:bg-neutral-700'
+                : 'bg-ink-750 border-ink-500 text-ink-200 hover:bg-ink-600'
             }`}
           >
             Online — Groq (fast)
@@ -1907,46 +1820,46 @@ function ExportPanel() {
             className={`flex-1 rounded-lg px-3 py-2 text-sm border transition-colors ${
               transMode === 'offline'
                 ? 'bg-blue-600 border-blue-500 text-white'
-                : 'bg-neutral-800 border-neutral-600 text-neutral-300 hover:bg-neutral-700'
+                : 'bg-ink-750 border-ink-500 text-ink-200 hover:bg-ink-600'
             }`}
           >
             Offline — free &amp; unlimited (on your PC)
           </button>
         </div>
         {transMode === 'offline' && (
-          <p className="text-xs text-neutral-500">
+          <p className="text-xs text-ink-400">
             Runs a speech model on your own computer — no key, no limits, nothing uploaded.
             Uses the bundled fast engine; a 30-minute recording takes a couple of minutes.
           </p>
         )}
         <div className="pt-1">
-          <label className="block text-sm text-neutral-300 mb-1.5">Image timing offset (seconds)</label>
+          <label className="block text-sm text-ink-200 mb-1.5">Image timing offset (seconds)</label>
           <div className="flex items-center gap-2">
             <input
               type="number"
               step="0.5"
               value={imageOffset}
               onChange={(e) => setImageOffset(parseFloat(e.target.value) || 0)}
-              className="w-28 bg-neutral-800 border border-neutral-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+              className="w-28 bg-ink-750 border border-ink-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent"
             />
-            <span className="text-xs text-neutral-500">seconds</span>
+            <span className="text-xs text-ink-400">seconds</span>
           </div>
-          <p className="text-xs text-neutral-500 mt-1">
+          <p className="text-xs text-ink-400 mt-1">
             If images change <strong>too late</strong>, increase this (e.g. <strong>6</strong>) to move every image earlier.
             Negative moves them later. Then click <strong>Save</strong> and <strong>Process</strong> again.
           </p>
         </div>
         {transMode === 'online' && (
           <div className="space-y-2">
-            <label className="block text-sm text-neutral-300">Groq API key</label>
+            <label className="block text-sm text-ink-200">Groq API key</label>
             <input
               type="password"
               value={groqKey}
               onChange={(e) => setGroqKey(e.target.value)}
               placeholder="gsk_…"
-              className="w-full bg-neutral-800 border border-neutral-600 rounded-lg px-3 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-blue-500 font-mono text-xs"
+              className="w-full bg-ink-750 border border-ink-500 rounded-lg px-3 py-2 text-sm text-white placeholder-ink-400 focus:outline-none focus:border-accent font-mono text-xs"
             />
-            <p className="text-xs text-neutral-500">
+            <p className="text-xs text-ink-400">
               Get a free key at <span className="text-blue-300">console.groq.com/keys</span> (no card).
               Stored only on your PC. Fast &amp; accurate; audio is sent to Groq for transcription.
               Click <strong>Save</strong> below, then press <strong>Process</strong>.
@@ -1955,24 +1868,24 @@ function ExportPanel() {
         )}
         <button
           onClick={handleSaveSettings}
-          className="text-xs bg-neutral-700 hover:bg-neutral-600 text-white rounded-lg px-3 py-1.5 transition-colors"
+          className="text-xs bg-ink-600 hover:bg-ink-500 text-white rounded-lg px-3 py-1.5 transition-colors"
         >
           Save
         </button>
       </div>
 
       {/* Path settings section */}
-      <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-3">
-        <h3 className="text-sm font-medium text-neutral-300 flex items-center gap-2">
+      <div className="bg-ink-850 border border-ink-750 rounded-xl p-5 space-y-3">
+        <h3 className="text-sm font-medium text-ink-200 flex items-center gap-2">
           <Settings size={16} /> Drafts Root Path
         </h3>
-        <p className="text-xs text-neutral-500">
+        <p className="text-xs text-ink-400">
           This is the CapCut drafts folder on your PC. It's auto-detected from your imported template.
           If no template, enter your Windows username to build the path, or paste the full path manually.
         </p>
 
         <div>
-          <label className="block text-sm text-neutral-300 mb-1.5">Windows Username (optional)</label>
+          <label className="block text-sm text-ink-200 mb-1.5">Windows Username (optional)</label>
           <input
             type="text"
             value={username}
@@ -1983,43 +1896,43 @@ function ExportPanel() {
               }
             }}
             placeholder="e.g. johnsmith"
-            className="w-full bg-neutral-800 border border-neutral-600 rounded-lg px-3 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-blue-500"
+            className="w-full bg-ink-750 border border-ink-500 rounded-lg px-3 py-2 text-sm text-white placeholder-ink-400 focus:outline-none focus:border-accent"
           />
         </div>
 
         <div>
-          <label className="block text-sm text-neutral-300 mb-1.5">Drafts Root Path</label>
+          <label className="block text-sm text-ink-200 mb-1.5">Drafts Root Path</label>
           <input
             type="text"
             value={draftsRoot}
             onChange={(e) => setDraftsRoot(e.target.value)}
             placeholder="C:/Users/<USERNAME>/AppData/Local/CapCut/User Data/Projects/com.lveditor.draft"
-            className="w-full bg-neutral-800 border border-neutral-600 rounded-lg px-3 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-blue-500 font-mono text-xs"
+            className="w-full bg-ink-750 border border-ink-500 rounded-lg px-3 py-2 text-sm text-white placeholder-ink-400 focus:outline-none focus:border-accent font-mono text-xs"
           />
         </div>
 
         {previewFoldPath && (
-          <div className="bg-neutral-800/50 border border-neutral-700 rounded-lg px-3 py-2">
-            <p className="text-xs text-neutral-400 mb-1">Your project will be exported to:</p>
+          <div className="bg-ink-750/50 border border-ink-600 rounded-lg px-3 py-2">
+            <p className="text-xs text-ink-300 mb-1">Your project will be exported to:</p>
             <code className="text-xs text-blue-300 font-mono break-all">{previewFoldPath}</code>
           </div>
         )}
 
         <button
           onClick={handleSaveSettings}
-          className="text-xs bg-neutral-700 hover:bg-neutral-600 text-white rounded-lg px-3 py-1.5 transition-colors"
+          className="text-xs bg-ink-600 hover:bg-ink-500 text-white rounded-lg px-3 py-1.5 transition-colors"
         >
           Save settings
         </button>
       </div>
 
       {/* Export buttons */}
-      <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-5 space-y-3">
+      <div className="bg-ink-850 border border-ink-750 rounded-xl p-5 space-y-3">
         <div className="flex gap-3">
           <button
             onClick={handleExport}
             disabled={!draftsRoot.trim() || exporting || !project.processed || !selectedTemplate}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:bg-neutral-700 disabled:text-neutral-500 text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors"
+            className="flex items-center gap-2 bg-accent hover:bg-accent-hover disabled:bg-ink-600 disabled:text-ink-400 text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors"
           >
             {exporting ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
             Export CapCut Draft
@@ -2027,7 +1940,7 @@ function ExportPanel() {
           <button
             onClick={handleFallbackExport}
             disabled={exporting || !project.processed}
-            className="flex items-center gap-2 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors border border-neutral-600"
+            className="flex items-center gap-2 bg-ink-750 hover:bg-ink-600 disabled:opacity-50 text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors border border-ink-500"
           >
             <Download size={16} />
             SRT/CSV Cut-Sheet
@@ -2035,7 +1948,7 @@ function ExportPanel() {
           <button
             onClick={() => simulateTestExport(draftsRoot.trim() || 'C:/Users/test/AppData/Local/CapCut/User Data/Projects/com.lveditor.draft')}
             disabled={exporting || !project.processed}
-            className="flex items-center gap-2 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors border border-neutral-600"
+            className="flex items-center gap-2 bg-ink-750 hover:bg-ink-600 disabled:opacity-50 text-white rounded-lg px-4 py-2 text-sm font-medium transition-colors border border-ink-500"
           >
             <Terminal size={16} />
             Run Test Simulation
@@ -2054,14 +1967,14 @@ function ExportPanel() {
 
       {/* Validator report */}
       {report && (
-        <div className={`bg-neutral-900 border rounded-xl p-5 space-y-3 ${report.passed ? 'border-green-700' : 'border-red-700'}`}>
+        <div className={`bg-ink-850 border rounded-xl p-5 space-y-3 ${report.passed ? 'border-green-700' : 'border-red-700'}`}>
           <h3 className="text-sm font-medium flex items-center gap-2">
             {report.passed ? (
               <><CheckCircle2 size={16} className="text-green-400" /> <span className="text-green-400">Validator: PASSED</span></>
             ) : (
               <><AlertOctagon size={16} className="text-red-400" /> <span className="text-red-400">Validator: FAILED</span></>
             )}
-            <span className="text-xs text-neutral-500">({report.checks.filter(c => c.pass).length}/{report.checks.length} checks)</span>
+            <span className="text-xs text-ink-400">({report.checks.filter(c => c.pass).length}/{report.checks.length} checks)</span>
           </h3>
           <div className="space-y-1">
             {report.checks.map((check, i) => (
@@ -2071,8 +1984,8 @@ function ExportPanel() {
                 ) : (
                   <X size={14} className="text-red-400 mt-0.5 shrink-0" />
                 )}
-                <span className="text-neutral-300">{check.name}</span>
-                <span className="text-neutral-500 ml-auto text-right">{check.detail}</span>
+                <span className="text-ink-200">{check.name}</span>
+                <span className="text-ink-400 ml-auto text-right">{check.detail}</span>
               </div>
             ))}
           </div>
@@ -2085,15 +1998,15 @@ function ExportPanel() {
           <h4 className="text-sm font-medium text-blue-200 flex items-center gap-2">
             <AlertCircle size={16} /> How to import into CapCut
           </h4>
-          <ol className="space-y-2 text-sm text-neutral-300 list-decimal list-inside">
+          <ol className="space-y-2 text-sm text-ink-200 list-decimal list-inside">
             <li><strong>Close CapCut completely</strong> — check your system tray to make sure it's not running in the background.</li>
             <li>Extract the ZIP file directly into your CapCut drafts folder:
-              <code className="block bg-neutral-800 rounded px-2 py-1 mt-1 text-xs text-blue-300 font-mono break-all">
+              <code className="block bg-ink-750 rounded px-2 py-1 mt-1 text-xs text-blue-300 font-mono break-all">
                 {draftsRoot || 'C:/Users/<USERNAME>/AppData/Local/CapCut/User Data/Projects/com.lveditor.draft/'}
               </code>
             </li>
             <li>Verify the structure shows:
-              <code className="block bg-neutral-800 rounded px-2 py-1 mt-1 text-xs text-neutral-400 font-mono">
+              <code className="block bg-ink-750 rounded px-2 py-1 mt-1 text-xs text-ink-300 font-mono">
                 {safeName}/<br />
                 ├── draft_content.json<br />
                 ├── draft_meta_info.json<br />
@@ -2115,7 +2028,7 @@ function ExportPanel() {
 
 // ─── Log Panel ────────────────────────────────────────────────
 
-function LogPanel() {
+export function LogPanel() {
   const { logs, clearLogs } = useStore();
   const [expanded, setExpanded] = useState(false);
   const logEndRef = useRef<HTMLDivElement | null>(null);
@@ -2127,10 +2040,10 @@ function LogPanel() {
   if (logs.length === 0) return null;
 
   return (
-    <div className="border-t border-neutral-800 bg-neutral-900">
+    <div className="border-t border-ink-750 bg-ink-850">
       <button
         onClick={() => setExpanded(!expanded)}
-        className="flex items-center justify-between w-full px-4 py-2 text-xs text-neutral-400 hover:text-neutral-200 transition-colors"
+        className="flex items-center justify-between w-full px-4 py-2 text-xs text-ink-300 hover:text-ink-100 transition-colors"
       >
         <span className="flex items-center gap-2">
           <Terminal size={14} /> Log ({logs.length})
@@ -2145,7 +2058,7 @@ function LogPanel() {
           {logs.map((log, i) => (
             <div key={i} className={`text-xs font-mono ${
               log.level === 'error' ? 'text-red-400' :
-              log.level === 'warn' ? 'text-yellow-400' : 'text-neutral-400'
+              log.level === 'warn' ? 'text-yellow-400' : 'text-ink-300'
             }`}>
               [{new Date(log.time).toLocaleTimeString()}] {log.message}
             </div>

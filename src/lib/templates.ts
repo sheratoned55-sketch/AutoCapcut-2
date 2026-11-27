@@ -1,0 +1,551 @@
+// Documentary overlay templates, rendered on the canvas by the same code path
+// for preview and export. Each template is a pure draw(time) function.
+import { Easing, TemplateInstance } from '../types';
+import type { DrawSource } from './render';
+
+type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+export interface TemplateField { key: string; label: string; def: string; multiline?: boolean }
+
+export interface TemplateDrawArgs {
+  ctx: Ctx2D; W: number; H: number;
+  /** 0→1 intro envelope (eased) */ inP: number;
+  /** 1→0 outro envelope */ outP: number;
+  /** 0→1 over the whole instance */ p: number;
+  t: number; dur: number;
+  tx: Record<string, string>;
+  curr: DrawSource | null; next: DrawSource | null;
+}
+
+export interface TemplateDef {
+  id: string;
+  name: string;
+  group: 'Base' | 'New';
+  defaultDuration: number;
+  fields: TemplateField[];
+  /** true when it covers the whole frame (preview tiles use a dim backdrop) */
+  fullFrame?: boolean;
+  draw: (a: TemplateDrawArgs) => void;
+}
+
+const SANS = '"Segoe UI", Inter, Arial, sans-serif';
+const SERIF = 'Georgia, "Times New Roman", serif';
+const IMPACT = 'Impact, "Arial Black", sans-serif';
+const MONO = '"Courier New", monospace';
+const ACCENT = '#e0b341';
+const RED = '#d7263d';
+
+const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+export const EASINGS: Record<Easing, (t: number) => number> = {
+  linear: (t) => t,
+  easeOut: (t) => 1 - Math.pow(1 - t, 3),
+  easeInOut: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+  back: (t) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); },
+};
+
+function font(ctx: Ctx2D, weight: number | string, px: number, family: string, italic = false) {
+  ctx.font = `${italic ? 'italic ' : ''}${weight} ${Math.round(px)}px ${family}`;
+}
+
+function wrap(ctx: Ctx2D, text: string, maxW: number): string[] {
+  const out: string[] = [];
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (const w of para.split(/\s+/).filter(Boolean)) {
+      const test = line ? line + ' ' + w : w;
+      if (ctx.measureText(test).width > maxW && line) { out.push(line); line = w; } else line = test;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+function textBlock(ctx: Ctx2D, text: string, x: number, y: number, maxW: number, lineH: number, align: CanvasTextAlign = 'left'): number {
+  ctx.textAlign = align;
+  const lines = wrap(ctx, text, maxW);
+  lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineH));
+  return lines.length * lineH;
+}
+
+function rr(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number) {
+  const q = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + q, y); ctx.arcTo(x + w, y, x + w, y + h, q); ctx.arcTo(x + w, y + h, x, y + h, q);
+  ctx.arcTo(x, y + h, x, y, q); ctx.arcTo(x, y, x + w, y, q); ctx.closePath();
+}
+
+function srcSize(s: DrawSource): [number, number] {
+  const a: any = s;
+  return [a.videoWidth || a.naturalWidth || a.width || 16, a.videoHeight || a.naturalHeight || a.height || 9];
+}
+
+/** Draw a source covering a rect (cropped), optional greyscale. */
+function cover(ctx: Ctx2D, s: DrawSource | null, x: number, y: number, w: number, h: number, zoom = 1, filter = 'none') {
+  if (!s) { ctx.fillStyle = '#22252c'; ctx.fillRect(x, y, w, h); return; }
+  const [sw, sh] = srcSize(s);
+  const f = Math.max(w / sw, h / sh) * zoom;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  ctx.filter = filter;
+  try { ctx.drawImage(s as CanvasImageSource, x + w / 2 - (sw * f) / 2, y + h / 2 - (sh * f) / 2, sw * f, sh * f); } catch { /* not ready */ }
+  ctx.restore();
+}
+
+function shadowText(ctx: Ctx2D, px: number) {
+  ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = px * 0.25; ctx.shadowOffsetY = px * 0.06;
+}
+
+const T: TemplateDef[] = [
+  // ─── Base 6 ───
+  {
+    id: 'title-card', name: 'Title Card', group: 'Base', defaultDuration: 4, fullFrame: true,
+    fields: [{ key: 'title', label: 'Title', def: 'THE LOST EXPEDITION' }, { key: 'sub', label: 'Subtitle', def: 'A true story · 1924' }],
+    draw: ({ ctx, W, H, inP, outP, tx }) => {
+      const s = Math.min(W, H);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, inP * 1.4) * outP * 0.92;
+      ctx.fillStyle = '#07080a'; ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = inP * outP;
+      ctx.fillStyle = '#f3efe6'; font(ctx, 700, s * 0.1, SERIF); ctx.textBaseline = 'middle';
+      const lift = (1 - inP) * s * 0.04;
+      textBlock(ctx, tx.title, W / 2, H / 2 - s * 0.04 + lift, W * 0.86, s * 0.11, 'center');
+      ctx.fillStyle = ACCENT; ctx.fillRect(W / 2 - (s * 0.18 * inP), H / 2 + s * 0.06, s * 0.36 * inP, Math.max(2, s * 0.004));
+      ctx.fillStyle = '#b9b4a8'; font(ctx, 400, s * 0.038, SANS);
+      ctx.fillText(tx.sub, W / 2, H / 2 + s * 0.13 + lift);
+      ctx.restore();
+    },
+  },
+  {
+    id: 'label-overlay', name: 'Label Overlay', group: 'Base', defaultDuration: 4,
+    fields: [{ key: 'label', label: 'Label', def: 'LONDON, ENGLAND' }, { key: 'sub', label: 'Detail', def: 'March 1888' }],
+    draw: ({ ctx, W, H, inP, outP, tx }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      font(ctx, 800, s * 0.042, SANS);
+      const w1 = ctx.measureText(tx.label).width;
+      font(ctx, 500, s * 0.03, SANS);
+      const w2 = ctx.measureText(tx.sub).width;
+      const bw = Math.max(w1, w2) + s * 0.1, bh = s * 0.14;
+      const x = W * 0.05 - (1 - inP) * (bw + W * 0.05), y = H * 0.07;
+      ctx.fillStyle = 'rgba(10,12,16,0.82)'; rr(ctx, x, y, bw, bh, s * 0.012); ctx.fill();
+      ctx.fillStyle = ACCENT; ctx.fillRect(x, y, s * 0.008, bh);
+      ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; font(ctx, 800, s * 0.042, SANS); ctx.textAlign = 'left';
+      ctx.fillText(tx.label, x + s * 0.04, y + bh * 0.36);
+      ctx.fillStyle = '#c9c9c9'; font(ctx, 500, s * 0.03, SANS); ctx.fillText(tx.sub, x + s * 0.04, y + bh * 0.72);
+      ctx.restore();
+    },
+  },
+  {
+    id: 'split-compare', name: 'Split Compare', group: 'Base', defaultDuration: 5, fullFrame: true,
+    fields: [{ key: 'left', label: 'Left label', def: 'THEN' }, { key: 'right', label: 'Right label', def: 'NOW' }],
+    draw: ({ ctx, W, H, inP, outP, tx, curr, next }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      const half = W / 2;
+      cover(ctx, curr, 0, 0, half, H, 1.02 + 0.03 * inP);
+      cover(ctx, next || curr, half, 0, half, H, 1.02 + 0.03 * inP);
+      ctx.fillStyle = '#fff'; ctx.fillRect(half - s * 0.004, H / 2 - (H / 2) * inP, s * 0.008, H * inP);
+      font(ctx, 900, s * 0.06, SANS); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; shadowText(ctx, s * 0.06);
+      ctx.globalAlpha = outP * inP;
+      ctx.fillText(tx.left, half / 2, H * 0.88); ctx.fillText(tx.right, half + half / 2, H * 0.88);
+      ctx.restore();
+    },
+  },
+  {
+    id: 'lower-third', name: 'Lower-Third Quote', group: 'Base', defaultDuration: 6,
+    fields: [{ key: 'quote', label: 'Quote', def: '“We knew something was wrong the moment we arrived.”', multiline: true }, { key: 'who', label: 'Speaker', def: '— Chief Inspector, 1974' }],
+    draw: ({ ctx, W, H, inP, outP, tx }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      font(ctx, 500, s * 0.04, SERIF, true);
+      const lines = wrap(ctx, tx.quote, W * 0.62);
+      const bh = lines.length * s * 0.052 + s * 0.11;
+      const bw = W * 0.7;
+      const x = W * 0.05, y = H * 0.93 - bh;
+      ctx.beginPath(); ctx.rect(x, y, bw * inP, bh); ctx.clip();
+      ctx.fillStyle = 'rgba(8,9,12,0.84)'; ctx.fillRect(x, y, bw, bh);
+      ctx.fillStyle = ACCENT; ctx.fillRect(x, y, s * 0.008, bh);
+      ctx.fillStyle = '#f5f2ea'; ctx.textBaseline = 'top'; font(ctx, 500, s * 0.04, SERIF, true);
+      lines.forEach((l, i) => { ctx.textAlign = 'left'; ctx.fillText(l, x + s * 0.04, y + s * 0.03 + i * s * 0.052); });
+      ctx.fillStyle = ACCENT; font(ctx, 700, s * 0.03, SANS);
+      ctx.fillText(tx.who, x + s * 0.04, y + bh - s * 0.055);
+      ctx.restore();
+    },
+  },
+  {
+    id: 'timeline', name: 'Historical Timeline', group: 'Base', defaultDuration: 6,
+    fields: [{ key: 'title', label: 'Title', def: 'THE ROAD TO WAR' }, { key: 'years', label: 'Years (comma separated)', def: '1914, 1917, 1939, 1945' }, { key: 'active', label: 'Highlight index (1-based)', def: '3' }],
+    draw: ({ ctx, W, H, inP, outP, p, tx }) => {
+      const s = Math.min(W, H);
+      const years = tx.years.split(',').map((y) => y.trim()).filter(Boolean);
+      const act = Math.max(1, Math.min(years.length, parseInt(tx.active) || years.length)) - 1;
+      ctx.save(); ctx.globalAlpha = outP;
+      const y0 = H * 0.8;
+      ctx.fillStyle = 'rgba(6,7,9,0.78)'; ctx.fillRect(0, y0 - s * 0.14, W, s * 0.26);
+      const x0 = W * 0.08, x1 = W * 0.92;
+      ctx.strokeStyle = '#8a8578'; ctx.lineWidth = Math.max(2, s * 0.004);
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(lerp(x0, x1, inP), y0); ctx.stroke();
+      const n = Math.max(1, years.length - 1);
+      const markerT = clamp01((p - 0.15) / 0.5);
+      years.forEach((yr, i) => {
+        const x = lerp(x0, x1, i / n);
+        if (x > lerp(x0, x1, inP)) return;
+        const on = i === act;
+        ctx.fillStyle = on ? ACCENT : '#cfc9bb';
+        ctx.beginPath(); ctx.arc(x, y0, s * (on ? 0.016 : 0.01), 0, Math.PI * 2); ctx.fill();
+        font(ctx, on ? 800 : 600, s * (on ? 0.045 : 0.034), SANS); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(yr, x, y0 + s * 0.06);
+      });
+      const mx = lerp(x0, lerp(x0, x1, act / n), markerT);
+      ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.moveTo(mx, y0 - s * 0.03); ctx.lineTo(mx - s * 0.015, y0 - s * 0.055); ctx.lineTo(mx + s * 0.015, y0 - s * 0.055); ctx.fill();
+      ctx.fillStyle = '#fff'; font(ctx, 800, s * 0.04, SANS); ctx.textAlign = 'left'; ctx.fillText(tx.title, x0, y0 - s * 0.09);
+      ctx.restore();
+    },
+  },
+  {
+    id: 'newspaper', name: 'Newspaper Headline', group: 'Base', defaultDuration: 5, fullFrame: true,
+    fields: [{ key: 'paper', label: 'Paper name', def: 'THE DAILY CHRONICLE' }, { key: 'headline', label: 'Headline', def: 'MYSTERY DEEPENS AS SEARCH ENDS' }, { key: 'date', label: 'Date line', def: 'Tuesday, October 14, 1952 · Price 5¢' }],
+    draw: ({ ctx, W, H, inP, outP, t, tx, curr }) => {
+      const s = Math.min(W, H);
+      ctx.save();
+      ctx.globalAlpha = outP;
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+      const pw = Math.min(W * 0.62, H * 0.95 * 0.78), ph = pw * 1.25;
+      const sc = lerp(1.8, 1, inP) + t * 0.006;
+      ctx.translate(W / 2, H / 2); ctx.rotate(lerp(0.5, -0.03, inP)); ctx.scale(sc * Math.min(1, (H * 0.9) / ph), sc * Math.min(1, (H * 0.9) / ph));
+      ctx.translate(-pw / 2, -ph / 2);
+      ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = s * 0.05;
+      ctx.fillStyle = '#ece4d0'; ctx.fillRect(0, 0, pw, ph); ctx.shadowColor = 'transparent';
+      ctx.fillStyle = '#1b1914'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      font(ctx, 900, pw * 0.075, SERIF); ctx.fillText(tx.paper, pw / 2, pw * 0.04);
+      ctx.fillRect(pw * 0.05, pw * 0.14, pw * 0.9, 2); ctx.fillRect(pw * 0.05, pw * 0.185, pw * 0.9, 1);
+      font(ctx, 400, pw * 0.024, SERIF); ctx.fillText(tx.date, pw / 2, pw * 0.152);
+      font(ctx, 900, pw * 0.08, IMPACT);
+      const hh = textBlock(ctx, tx.headline, pw / 2, pw * 0.21, pw * 0.88, pw * 0.085, 'center');
+      const iy = pw * 0.23 + hh, ih = ph - iy - pw * 0.24;
+      cover(ctx, curr, pw * 0.06, iy, pw * 0.88, ih, 1, 'grayscale(1) contrast(1.2) sepia(0.2)');
+      ctx.fillStyle = '#5b574d';
+      for (let c = 0; c < 3; c++) for (let l = 0; l < 6; l++) {
+        ctx.fillRect(pw * (0.06 + c * 0.3), iy + ih + pw * 0.03 + l * pw * 0.028, pw * (0.26 - (l === 5 ? 0.1 : 0)), pw * 0.008);
+      }
+      ctx.restore();
+    },
+  },
+  // ─── New 12 ───
+  {
+    id: 'cinematic-intro', name: 'Cinematic Intro', group: 'New', defaultDuration: 5,
+    fields: [{ key: 'title', label: 'Title', def: 'S H A D O W S' }, { key: 'sub', label: 'Subtitle', def: 'AN AUTOCAPCUT ORIGINAL' }],
+    draw: ({ ctx, W, H, inP, outP, t, tx }) => {
+      const s = Math.min(W, H);
+      ctx.save();
+      const bar = H * 0.12 * inP;
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, bar); ctx.fillRect(0, H - bar, W, bar);
+      ctx.globalAlpha = outP * clamp01(inP * 1.2 - 0.2);
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; shadowText(ctx, s * 0.08);
+      font(ctx, 300, s * (0.085 + t * 0.002), SANS); ctx.fillText(tx.title, W / 2, H / 2);
+      ctx.globalAlpha = outP * clamp01(inP * 1.5 - 0.5);
+      font(ctx, 600, s * 0.026, SANS); ctx.fillStyle = '#cfcfcf'; ctx.fillText(tx.sub, W / 2, H / 2 + s * 0.09);
+      ctx.restore();
+    },
+  },
+  {
+    id: 'map-journey', name: 'Map Journey', group: 'New', defaultDuration: 6, fullFrame: true,
+    fields: [{ key: 'from', label: 'From', def: 'LISBON' }, { key: 'to', label: 'To', def: 'NEW YORK' }, { key: 'title', label: 'Caption', def: 'The voyage · 37 days' }],
+    draw: ({ ctx, W, H, inP, outP, p, tx }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      ctx.fillStyle = 'rgba(20,28,30,0.82)'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(190,200,180,0.12)'; ctx.lineWidth = 1;
+      for (let x = 0; x < W; x += s * 0.08) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = 0; y < H; y += s * 0.08) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+      ctx.fillStyle = 'rgba(160,150,120,0.22)';
+      [[0.2, 0.45, 0.16], [0.28, 0.6, 0.1], [0.78, 0.42, 0.18], [0.7, 0.7, 0.09]].forEach(([x, y, r]) => {
+        ctx.beginPath(); ctx.ellipse(W * x, H * y, W * r, H * r * 1.1, 0.4, 0, Math.PI * 2); ctx.fill();
+      });
+      const A = [W * 0.76, H * 0.42], B = [W * 0.22, H * 0.5], C = [W * 0.5, H * 0.18];
+      const prog = clamp01((p - 0.1) / 0.6);
+      ctx.strokeStyle = RED; ctx.lineWidth = Math.max(3, s * 0.008); ctx.setLineDash([s * 0.02, s * 0.014]);
+      ctx.beginPath();
+      const steps = 60;
+      for (let i = 0; i <= steps * prog; i++) {
+        const u = i / steps;
+        const x = (1 - u) * (1 - u) * A[0] + 2 * (1 - u) * u * C[0] + u * u * B[0];
+        const y = (1 - u) * (1 - u) * A[1] + 2 * (1 - u) * u * C[1] + u * u * B[1];
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke(); ctx.setLineDash([]);
+      const dot = (x: number, y: number, label: string, on: boolean) => {
+        ctx.fillStyle = on ? RED : '#e9e4d6'; ctx.beginPath(); ctx.arc(x, y, s * 0.014, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#f2eee4'; font(ctx, 800, s * 0.036, SANS); ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        ctx.fillText(label, x, y - s * 0.03);
+      };
+      ctx.globalAlpha = outP * inP;
+      dot(A[0], A[1], tx.from, true);
+      if (prog >= 1) dot(B[0], B[1], tx.to, true);
+      ctx.fillStyle = '#d8d2c2'; font(ctx, 500, s * 0.034, SERIF, true); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(tx.title, W / 2, H * 0.88);
+      ctx.restore();
+    },
+  },
+  {
+    id: 'document-zoom', name: 'Document Zoom', group: 'New', defaultDuration: 6, fullFrame: true,
+    fields: [{ key: 'head', label: 'Header', def: 'CONFIDENTIAL MEMORANDUM' }, { key: 'body', label: 'Body', def: 'Subject was last seen leaving the premises at 11:40 PM. No further contact has been established.', multiline: true }, { key: 'stamp', label: 'Stamp', def: 'CLASSIFIED' }],
+    draw: ({ ctx, W, H, inP, outP, p, tx }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H);
+      const dw = Math.min(W * 0.6, H * 0.7), dh = dw * 1.2;
+      const sc = lerp(1.7, 1, inP) * Math.min(1, (H * 0.92) / dh);
+      ctx.translate(W / 2, H / 2); ctx.scale(sc, sc); ctx.rotate(-0.015); ctx.translate(-dw / 2, -dh / 2);
+      ctx.fillStyle = '#f1ead8'; ctx.fillRect(0, 0, dw, dh);
+      ctx.fillStyle = '#26221b'; ctx.textBaseline = 'top';
+      font(ctx, 700, dw * 0.045, MONO); ctx.textAlign = 'center'; ctx.fillText(tx.head, dw / 2, dw * 0.08);
+      ctx.fillRect(dw * 0.08, dw * 0.15, dw * 0.84, 2);
+      const chars = Math.floor(tx.body.length * clamp01((p - 0.15) / 0.55));
+      font(ctx, 400, dw * 0.038, MONO);
+      textBlock(ctx, tx.body.slice(0, chars), dw * 0.08, dw * 0.2, dw * 0.84, dw * 0.058, 'left');
+      const sp = clamp01((p - 0.72) / 0.08);
+      if (sp > 0) {
+        ctx.save(); ctx.translate(dw * 0.62, dh * 0.8); ctx.rotate(-0.25); ctx.scale(lerp(2, 1, sp), lerp(2, 1, sp));
+        ctx.globalAlpha = outP * sp * 0.85; ctx.strokeStyle = RED; ctx.fillStyle = RED; ctx.lineWidth = dw * 0.01;
+        font(ctx, 900, dw * 0.08, IMPACT); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const sw = ctx.measureText(tx.stamp).width + dw * 0.06;
+        ctx.strokeRect(-sw / 2, -dw * 0.06, sw, dw * 0.12); ctx.fillText(tx.stamp, 0, 0);
+        ctx.restore();
+      }
+      ctx.restore();
+    },
+  },
+  {
+    id: 'chapter-card', name: 'Chapter Card', group: 'New', defaultDuration: 4, fullFrame: true,
+    fields: [{ key: 'num', label: 'Chapter', def: 'CHAPTER 2' }, { key: 'title', label: 'Title', def: 'The Disappearance' }],
+    draw: ({ ctx, W, H, inP, outP, tx }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      ctx.fillStyle = 'rgba(8,8,10,0.86)'; ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = ACCENT; font(ctx, 700, s * 0.034, SANS); ctx.globalAlpha = outP * inP;
+      ctx.fillText(tx.num.split('').join(String.fromCharCode(8202)), W / 2, H / 2 - s * 0.09);
+      ctx.fillStyle = '#fff'; ctx.fillRect(W / 2 - s * 0.2 * inP, H / 2 - s * 0.045, s * 0.4 * inP, Math.max(2, s * 0.003));
+      ctx.fillStyle = '#f4f1ea'; font(ctx, 400, s * 0.085, SERIF, true);
+      ctx.fillText(tx.title, W / 2, H / 2 + s * 0.05 + (1 - inP) * s * 0.03);
+      ctx.restore();
+    },
+  },
+  {
+    id: 'photo-stack', name: 'Photo Stack Reveal', group: 'New', defaultDuration: 5, fullFrame: true,
+    fields: [{ key: 'caption', label: 'Caption', def: 'Family archive, 1961' }],
+    draw: ({ ctx, W, H, outP, t, dur, tx, curr, next }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      ctx.fillStyle = 'rgba(22,18,14,0.85)'; ctx.fillRect(0, 0, W, H);
+      const pics = [next || curr, curr, next || curr];
+      const rots = [-0.12, 0.08, -0.03];
+      const offs = [[-0.18, 0.02], [0.16, -0.03], [0, 0]];
+      pics.forEach((src, i) => {
+        const pp = EASINGS.back(clamp01((t - i * 0.35) / 0.55));
+        if (pp <= 0) return;
+        const pw = s * 0.62, ph = pw * 0.82;
+        ctx.save();
+        ctx.translate(W / 2 + offs[i][0] * W, H / 2 + offs[i][1] * H - (1 - pp) * H * 0.7);
+        ctx.rotate(rots[i] * pp);
+        ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = s * 0.04;
+        ctx.fillStyle = '#f4efe3'; ctx.fillRect(-pw / 2 - s * 0.02, -ph / 2 - s * 0.02, pw + s * 0.04, ph + s * 0.1);
+        ctx.shadowColor = 'transparent';
+        cover(ctx, src, -pw / 2, -ph / 2, pw, ph, 1, 'sepia(0.35) contrast(1.05)');
+        if (i === 2) { ctx.fillStyle = '#3a342b'; font(ctx, 400, s * 0.032, SERIF, true); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(tx.caption, 0, ph / 2 + s * 0.045); }
+        ctx.restore();
+      });
+      void dur;
+      ctx.restore();
+    },
+  },
+  {
+    id: 'before-after', name: 'Before/After Slider', group: 'New', defaultDuration: 5, fullFrame: true,
+    fields: [{ key: 'before', label: 'Before', def: 'BEFORE' }, { key: 'after', label: 'After', def: 'AFTER' }],
+    draw: ({ ctx, W, H, outP, p, tx, curr, next }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      cover(ctx, next || curr, 0, 0, W, H);
+      const split = W * lerp(0.85, 0.2, EASINGS.easeInOut(clamp01((p - 0.1) / 0.75)));
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, split, H); ctx.clip();
+      cover(ctx, curr, 0, 0, W, H, 1, 'grayscale(1) sepia(0.3)'); ctx.restore();
+      ctx.fillStyle = '#fff'; ctx.fillRect(split - s * 0.003, 0, s * 0.006, H);
+      ctx.beginPath(); ctx.arc(split, H / 2, s * 0.035, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#111'; font(ctx, 900, s * 0.03, SANS); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('⇆', split, H / 2);
+      ctx.fillStyle = '#fff'; font(ctx, 900, s * 0.045, SANS); shadowText(ctx, s * 0.045);
+      ctx.textAlign = 'left'; ctx.fillText(tx.before, W * 0.04, H * 0.08);
+      ctx.textAlign = 'right'; ctx.fillText(tx.after, W * 0.96, H * 0.08);
+      ctx.restore();
+    },
+  },
+  {
+    id: 'fact-box', name: 'Fact Box', group: 'New', defaultDuration: 5,
+    fields: [{ key: 'head', label: 'Header', def: 'DID YOU KNOW?' }, { key: 'fact', label: 'Fact', def: 'Only 3 of the 31 crew members were ever found.', multiline: true }],
+    draw: ({ ctx, W, H, inP, outP, tx }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      const bw = Math.min(W * 0.42, s * 0.8);
+      font(ctx, 600, s * 0.036, SANS);
+      const lines = wrap(ctx, tx.fact, bw - s * 0.08);
+      const bh = s * 0.12 + lines.length * s * 0.048;
+      const x = W * 0.95 - bw, y = H * 0.12;
+      const sc = EASINGS.back(inP);
+      ctx.translate(x + bw / 2, y + bh / 2); ctx.scale(sc, sc); ctx.translate(-(x + bw / 2), -(y + bh / 2));
+      ctx.fillStyle = 'rgba(12,14,18,0.9)'; rr(ctx, x, y, bw, bh, s * 0.016); ctx.fill();
+      ctx.fillStyle = ACCENT; rr(ctx, x, y, bw, s * 0.075, s * 0.016); ctx.fill(); ctx.fillRect(x, y + s * 0.05, bw, s * 0.025);
+      ctx.fillStyle = '#111'; font(ctx, 900, s * 0.034, SANS); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(tx.head, x + s * 0.04, y + s * 0.038);
+      ctx.fillStyle = '#f2f2f2'; font(ctx, 600, s * 0.036, SANS); ctx.textBaseline = 'top';
+      lines.forEach((l, i) => ctx.fillText(l, x + s * 0.04, y + s * 0.1 + i * s * 0.048));
+      ctx.restore();
+    },
+  },
+  {
+    id: 'red-circle', name: 'Red Circle Highlight', group: 'New', defaultDuration: 4,
+    fields: [{ key: 'label', label: 'Label', def: 'LOOK HERE' }, { key: 'x', label: 'X position (0–1)', def: '0.62' }, { key: 'y', label: 'Y position (0–1)', def: '0.42' }],
+    draw: ({ ctx, W, H, outP, p, tx }) => {
+      const s = Math.min(W, H);
+      const cx = W * (parseFloat(tx.x) || 0.6), cy = H * (parseFloat(tx.y) || 0.45);
+      const prog = clamp01(p / 0.35);
+      ctx.save(); ctx.globalAlpha = outP;
+      ctx.strokeStyle = RED; ctx.lineWidth = Math.max(4, s * 0.012); ctx.lineCap = 'round';
+      ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = s * 0.01;
+      ctx.beginPath();
+      const steps = 70;
+      for (let i = 0; i <= steps * prog; i++) {
+        const a = -Math.PI / 2 + (i / steps) * Math.PI * 2.15;
+        const wob = 1 + 0.05 * Math.sin(i * 0.5);
+        const x = cx + Math.cos(a) * s * 0.16 * wob * 1.25, y = cy + Math.sin(a) * s * 0.12 * wob;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      const ap = clamp01((p - 0.35) / 0.2);
+      if (ap > 0) {
+        const ax = cx - s * 0.42, ay = cy + s * 0.28;
+        ctx.globalAlpha = outP * ap;
+        ctx.beginPath(); ctx.moveTo(ax + s * 0.06, ay - s * 0.03); ctx.lineTo(lerp(ax + s * 0.06, cx - s * 0.2, ap), lerp(ay - s * 0.03, cy + s * 0.1, ap)); ctx.stroke();
+        ctx.fillStyle = RED; font(ctx, 900, s * 0.045, SANS); ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        ctx.fillText(tx.label, ax + s * 0.04, ay);
+      }
+      ctx.restore();
+    },
+  },
+  {
+    id: 'ken-burns', name: 'Ken Burns', group: 'New', defaultDuration: 6, fullFrame: true,
+    fields: [{ key: 'caption', label: 'Caption (optional)', def: '' }, { key: 'dir', label: 'Direction (in / out / left / right)', def: 'in' }],
+    draw: ({ ctx, W, H, outP, p, tx, curr }) => {
+      const s = Math.min(W, H);
+      if (!curr) return;
+      const e = EASINGS.easeInOut(p);
+      const d = (tx.dir || 'in').toLowerCase();
+      const zoom = d === 'out' ? lerp(1.22, 1.02, e) : lerp(1.02, 1.22, e);
+      const pan = d === 'left' ? lerp(0.08, -0.08, e) : d === 'right' ? lerp(-0.08, 0.08, e) : 0;
+      ctx.save(); ctx.globalAlpha = outP;
+      ctx.translate(pan * W, 0);
+      cover(ctx, curr, -W * 0.1, 0, W * 1.2, H, zoom);
+      ctx.restore();
+      if (tx.caption) {
+        ctx.save(); ctx.globalAlpha = outP; ctx.fillStyle = '#fff'; font(ctx, 600, s * 0.04, SERIF, true);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; shadowText(ctx, s * 0.04); ctx.fillText(tx.caption, W / 2, H * 0.9); ctx.restore();
+      }
+    },
+  },
+  {
+    id: 'reveal-card', name: 'Reveal Card', group: 'New', defaultDuration: 5,
+    fields: [{ key: 'title', label: 'Title', def: 'THE SUSPECT' }, { key: 'body', label: 'Details', def: 'Age 34 · Former bank clerk · Last seen in Paris', multiline: true }],
+    draw: ({ ctx, W, H, inP, outP, tx }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      const bw = Math.min(W * 0.5, s * 0.9), bh = s * 0.3;
+      const x = W * 0.06, y = H / 2 - bh / 2;
+      ctx.beginPath(); ctx.rect(x, y, bw * inP, bh); ctx.clip();
+      ctx.fillStyle = 'rgba(244,240,230,0.96)'; ctx.fillRect(x, y, bw, bh);
+      ctx.fillStyle = RED; ctx.fillRect(x, y, bw, s * 0.012);
+      ctx.fillStyle = '#121212'; font(ctx, 900, s * 0.065, IMPACT); ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      ctx.fillText(tx.title, x + s * 0.04, y + s * 0.04);
+      ctx.fillStyle = '#383838'; font(ctx, 500, s * 0.034, SANS);
+      textBlock(ctx, tx.body, x + s * 0.04, y + s * 0.13, bw - s * 0.08, s * 0.045);
+      ctx.restore();
+      ctx.save(); ctx.globalAlpha = outP * (1 - inP);
+      ctx.fillStyle = RED; ctx.fillRect(x + bw * inP - s * 0.01, y, s * 0.02, bh); ctx.restore();
+    },
+  },
+  {
+    id: 'vs-card', name: 'VS Comparison Card', group: 'New', defaultDuration: 5, fullFrame: true,
+    fields: [{ key: 'left', label: 'Left name', def: 'ROME' }, { key: 'right', label: 'Right name', def: 'CARTHAGE' }],
+    draw: ({ ctx, W, H, inP, outP, tx, curr, next }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = outP;
+      ctx.fillStyle = '#0c0d10'; ctx.fillRect(0, 0, W, H);
+      const pw = W * 0.4, ph = H * 0.66, py = H * 0.12;
+      const slide = (1 - EASINGS.easeOut(inP)) * W * 0.5;
+      ctx.save(); rr(ctx, W * 0.06 - slide, py, pw, ph, s * 0.02); ctx.clip(); cover(ctx, curr, W * 0.06 - slide, py, pw, ph); ctx.restore();
+      ctx.save(); rr(ctx, W * 0.54 + slide, py, pw, ph, s * 0.02); ctx.clip(); cover(ctx, next || curr, W * 0.54 + slide, py, pw, ph); ctx.restore();
+      ctx.fillStyle = '#fff'; font(ctx, 900, s * 0.055, SANS); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(tx.left, W * 0.06 + pw / 2 - slide, py + ph + s * 0.06);
+      ctx.fillText(tx.right, W * 0.54 + pw / 2 + slide, py + ph + s * 0.06);
+      const vs = EASINGS.back(clamp01((inP - 0.5) * 2));
+      ctx.translate(W / 2, py + ph / 2); ctx.scale(vs, vs);
+      ctx.fillStyle = RED; ctx.beginPath(); ctx.arc(0, 0, s * 0.075, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff'; font(ctx, 900, s * 0.06, IMPACT); ctx.fillText('VS', 0, s * 0.004);
+      ctx.restore();
+    },
+  },
+  {
+    id: 'outro-card', name: 'Outro Card', group: 'New', defaultDuration: 6, fullFrame: true,
+    fields: [{ key: 'title', label: 'Title', def: 'Thanks for watching' }, { key: 'cta', label: 'Button', def: 'SUBSCRIBE FOR MORE' }, { key: 'next', label: 'Next video', def: 'Next: The Vanishing of Flight 19' }],
+    draw: ({ ctx, W, H, inP, outP, t, tx }) => {
+      const s = Math.min(W, H);
+      ctx.save(); ctx.globalAlpha = Math.min(1, inP * 1.3) * outP;
+      ctx.fillStyle = 'rgba(8,9,11,0.92)'; ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = inP * outP;
+      ctx.fillStyle = '#fff'; font(ctx, 400, s * 0.075, SERIF, true); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(tx.title, W / 2, H * 0.3);
+      font(ctx, 800, s * 0.036, SANS);
+      const bw = ctx.measureText(tx.cta).width + s * 0.1, bh = s * 0.09;
+      const pulse = 1 + 0.03 * Math.sin(t * 5);
+      ctx.save(); ctx.translate(W / 2, H * 0.47); ctx.scale(pulse, pulse);
+      ctx.fillStyle = RED; rr(ctx, -bw / 2, -bh / 2, bw, bh, bh / 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.fillText(tx.cta, 0, 0); ctx.restore();
+      const cw = Math.min(W * 0.4, s * 0.6), ch = cw * 0.5625;
+      ctx.strokeStyle = '#6b6f78'; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+      ctx.strokeRect(W / 2 - cw / 2, H * 0.58, cw, ch); ctx.setLineDash([]);
+      ctx.fillStyle = '#c8c8c8'; font(ctx, 500, s * 0.03, SANS); ctx.fillText(tx.next, W / 2, H * 0.58 + ch / 2);
+      ctx.restore();
+    },
+  },
+];
+
+const BY_ID = new Map(T.map((d) => [d.id, d]));
+export const TEMPLATES = T;
+export const templateDef = (id: string) => BY_ID.get(id);
+
+export function newTemplateInstance(templateId: string, start: number): TemplateInstance {
+  const d = BY_ID.get(templateId)!;
+  const texts: Record<string, string> = {};
+  d.fields.forEach((f) => { texts[f.key] = f.def; });
+  return { id: crypto.randomUUID(), templateId, start, duration: d.defaultDuration, texts, easing: 'easeOut', speed: 1 };
+}
+
+/** Draw one template instance at timeline time `time` (no-op when inactive). */
+export function drawTemplate(ctx: Ctx2D, inst: TemplateInstance, time: number, W: number, H: number, curr: DrawSource | null, next: DrawSource | null): void {
+  const d = BY_ID.get(inst.templateId);
+  if (!d) return;
+  const t = time - inst.start;
+  if (t < 0 || t >= inst.duration) return;
+  const spd = Math.max(0.25, Math.min(4, inst.speed || 1));
+  const ease = EASINGS[inst.easing] || EASINGS.easeOut;
+  const inP = ease(clamp01((t * spd) / 0.7));
+  const outP = clamp01(((inst.duration - t) * spd) / 0.45);
+  const tx: Record<string, string> = {};
+  d.fields.forEach((f) => { tx[f.key] = inst.texts?.[f.key] ?? f.def; });
+  ctx.save();
+  try {
+    d.draw({ ctx, W, H, inP, outP, p: clamp01((t * spd) / inst.duration), t: t * spd, dur: inst.duration, tx, curr, next });
+  } finally {
+    ctx.restore();
+  }
+}

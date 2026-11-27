@@ -21,4 +21,6 @@ contextBridge.exposeInMainWorld('autocapcut', {
   exportStreamWrite: (chunk, position) => ipcRenderer.invoke('export-stream-write', { chunk, position }),
   exportStreamClose: () => ipcRenderer.invoke('export-stream-close'),
   exportStreamAbort: () => ipcRenderer.invoke('export-stream-abort'),
+  // Free stock media search/download (allow-listed hosts only).
+  netFetch: (url, headers, as) => ipcRenderer.invoke('net-fetch', { url, headers, as }),
 });

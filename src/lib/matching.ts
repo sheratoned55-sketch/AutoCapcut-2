@@ -133,8 +133,11 @@ export function buildTimeline(segments: Segment[]): Clip[] {
     }
   }
 
-  // RULE C: cover missing-media segments by extending previous image
-  for (let i = 0; i < segments.length; i++) {
+  // RULE C: cover missing-media segments by extending previous image.
+  // Walk last→first so a run of leading empty segments pulls the first image
+  // back to 0 one segment at a time (forward-walking extended it the wrong way
+  // when 2+ leading segments were empty). Results for every other case are identical.
+  for (let i = segments.length - 1; i >= 0; i--) {
     const seg = segments[i];
     if (seg.hasMedia) continue;
 
