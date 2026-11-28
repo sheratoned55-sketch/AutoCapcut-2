@@ -70,10 +70,20 @@ export function AnimationTab() {
   const project = store.currentProject!;
   const a: AutoAnimationSettings = { ...DEFAULT_AUTO_ANIM, ...(project.autoAnimation || {}) };
   const set = (p: Partial<AutoAnimationSettings>) => store.updateProject({ autoAnimation: { ...a, ...p } });
-  const [manual, setManual] = useState(false);
+  const manualCount = Object.keys(project.clipAnimations || {}).length;
+  const [mode, setMode] = useState<'bulk' | 'auto'>('bulk');
   return (
     <div>
-      <Section title="Auto animation">
+      <div className="px-3 pt-3 pb-2 border-b border-ink-700 space-y-1.5" data-qa="anim-mode">
+        <Segmented value={mode} onChange={setMode} options={[{ value: 'bulk', label: 'Animations (bulk)' }, { value: 'auto', label: 'Auto motion' }]} />
+        <p className="text-2xs text-ink-400">
+          {mode === 'bulk'
+            ? 'The 74 animations + transitions from v1.7.3. Select images and apply — they override auto motion on those images.'
+            : `Camera motion from the chosen style for every image without a bulk animation${manualCount ? ` (${manualCount} image${manualCount === 1 ? '' : 's'} use a bulk animation)` : ''}.`}
+        </p>
+      </div>
+      {mode === 'bulk' && <div className="nle-host"><AnimationPanel /></div>}
+      {mode === 'auto' && <Section title="Auto animation">
         <Toggle checked={a.enabled} onChange={(v) => set({ enabled: v })} label="Auto animate" hint="Applies only to clips without a manual animation" />
         <div className={a.enabled ? 'space-y-2.5' : 'space-y-2.5 opacity-40 pointer-events-none'}>
           <Select label="Style" value={a.style || 'documentary'} onChange={(v) => set({ style: v as AutoAnimationSettings['style'] })}
@@ -87,13 +97,7 @@ export function AnimationTab() {
             options={[{ value: 'auto', label: 'Auto (by style)' }, { value: 'crossfade', label: 'Crossfade' }, { value: 'zoom-cut', label: 'Zoom cut' }, { value: 'film-burn', label: 'Film burn' }, { value: 'slide', label: 'Slide' }, { value: 'none', label: 'None' }]} />
           <Slider label="Transition duration" value={a.transitionDuration} min={0.15} max={1.5} step={0.05} onChange={(v) => set({ transitionDuration: v })} disabled={a.transition === 'none'} format={(v) => `${v.toFixed(2)}s`} />
         </div>
-      </Section>
-      <div className="border-b border-ink-700">
-        <button onClick={() => setManual(!manual)} className="w-full flex items-center gap-1.5 px-3 py-2.5 nle-label hover:text-white">
-          {manual ? <ChevronDown size={13} /> : <ChevronRight size={13} />} Manual animations & transitions (74 + 17)
-        </button>
-        {manual && <div className="nle-host"><AnimationPanel /></div>}
-      </div>
+      </Section>}
     </div>
   );
 }

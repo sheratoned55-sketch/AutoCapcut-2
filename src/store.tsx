@@ -67,7 +67,7 @@ interface StoreContextValue {
   setClipAnimation: (mediaId: string, slot: AnimCategory, anim: ClipAnim | null) => Promise<void>;
   applyAnimation: (slot: AnimCategory, anim: ClipAnim, mediaIds?: string[]) => Promise<void>;
   applyAnimationSequence: (items: { slot: AnimCategory; anim: ClipAnim }[], mediaIds?: string[]) => Promise<void>;
-  applyRandomAnimation: (slot: AnimCategory, base: { duration: number; fullDuration: boolean }, mediaIds?: string[]) => Promise<void>;
+  applyRandomAnimation: (slot: AnimCategory, base: { duration: number; fullDuration: boolean }, mediaIds?: string[], pool?: string[]) => Promise<void>;
   clearClipAnimations: (mediaId: string) => Promise<void>;
   clearAllAnimations: () => Promise<void>;
   toggleFavoriteAnimation: (animId: string) => Promise<void>;
@@ -1106,17 +1106,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [persist, addLog, settings]);
 
   // Give each target image a RANDOM animation from the slot's catalog.
-  const applyRandomAnimation = useCallback(async (slot: AnimCategory, base: { duration: number; fullDuration: boolean }, mediaIds?: string[]) => {
-    const catalog = catalogFor(slot);
+  const applyRandomAnimation = useCallback(async (slot: AnimCategory, base: { duration: number; fullDuration: boolean }, mediaIds?: string[], pool?: string[]) => {
+    const all = catalogFor(slot);
+    const catalog = pool && pool.length ? all.filter((a) => pool.includes(a.id)) : all;
     if (catalog.length === 0) return;
     setCurrentProject((prev) => {
       if (!prev) return prev;
-      const targets = mediaIds && mediaIds.length > 0
-        ? mediaIds
-        : Array.from(new Set(prev.clips.filter((c) => c.isImage).map((c) => c.media.id)));
+      // Timeline order, so "never the same move twice in a row" is about what
+      // the viewer actually sees back to back.
+      const wanted = mediaIds && mediaIds.length > 0 ? new Set(mediaIds) : null;
+      const targets: string[] = [];
+      const seen = new Set<string>();
+      for (const c of prev.clips) {
+        if (seen.has(c.media.id)) continue;
+        if (wanted ? !wanted.has(c.media.id) : !c.isImage) continue;
+        seen.add(c.media.id);
+        targets.push(c.media.id);
+      }
       const map: Record<string, ClipAnimationConfig> = { ...(prev.clipAnimations || {}) };
+      let last = '';
       for (const id of targets) {
-        const pick = catalog[Math.floor(Math.random() * catalog.length)];
+        const choices = catalog.length > 1 ? catalog.filter((a) => a.id !== last) : catalog;
+        const pick = choices[Math.floor(Math.random() * choices.length)];
+        last = pick.id;
         const speed = settings?.animationSpeeds?.[pick.id] ?? 1;
         const cfg: ClipAnimationConfig = { ...(map[id] || {}) };
         cfg[slot] = { animId: pick.id, duration: base.duration, fullDuration: base.fullDuration, speed };

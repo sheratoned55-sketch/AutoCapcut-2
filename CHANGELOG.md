@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.1
+
+**v1.7.3 animations, front and centre, with bulk selection**
+- Animation tab now opens on **Animations (bulk)** — the 74 animations (In / Out / Combo) and transitions from v1.7.3, with live previews, favourites, speed, duration, sequences, apply to all or to selected images. Auto camera motion moved to the second tab.
+- Selection tools for bulk work: **All / None / Invert**, **range** (e.g. images 5 to 20), **every Nth image**, and **Shift+click** to select everything between two images. Tiles show the image number and its segment. Works for transitions too.
+- **8 Pro looks** (one click, on all or selected images): Documentary Ken Burns, True Crime Slow Push, Cinematic Glide, Story Zoom In / Out, History Archive, Calm & Dreamy, News / Explainer, Shorts Punch. Each alternates direction image by image, so no two images in a row move the same way.
+- **No “AI slop” motion:** Mix (random) uses clean moves only by default and never puts the same move on two images back to back; spins, shakes, wobbles and bounces are marked **BOLD** so they are used on purpose, not everywhere.
+- Animation search box. Images get bulk animations even when the edit was built by Auto Edit.
+- Applying animations never changes segments, image timing or audio.
+
 ## 2.4.0
 
 **240 video editing styles**
