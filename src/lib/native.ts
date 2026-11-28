@@ -2,7 +2,7 @@ import { TranscriptWord } from '../types';
 import { decodeTo16kMono, TranscriptionCancelled } from './audio';
 
 const SR = 16000;
-// whisper.cpp handles long audio, but we still transcribe in ~2-minute chunks
+// whisper.cpp handles long audio, but we still transcribe in ~1-minute chunks
 // so the progress bar moves and Skip can interrupt between chunks.
 const CHUNK_S = 60;
 
@@ -10,7 +10,23 @@ interface NativeBridge {
   nativeAvailable: () => Promise<boolean>;
   nativeTranscribe: (
     wavBuffer: ArrayBuffer,
-  ) => Promise<{ ok: boolean; error?: string; words?: { word: string; start: number; end: number }[] }>;
+  ) => Promise<{ ok: boolean; error?: string; engine?: string; failed?: string[]; words?: { word: string; start: number; end: number }[] }>;
+  nativeSelfTest?: () => Promise<SelfTestResult>;
+}
+
+export interface SelfTestResult {
+  ok: boolean;
+  error?: string;
+  cpu?: string;
+  cpus?: number;
+  results: { variant: string; ok: boolean; ms?: number; error?: string }[];
+}
+
+/** Try every bundled engine build on a 2-second clip (desktop app only). */
+export async function nativeSelfTest(): Promise<SelfTestResult | null> {
+  const b = bridge();
+  if (!b || !b.nativeSelfTest) return null;
+  return await b.nativeSelfTest();
 }
 
 function bridge(): NativeBridge | null {
@@ -65,6 +81,7 @@ export async function transcribeNative(
   offsets: number[],
   onProgress?: (part: number, total: number, fraction: number) => void,
   shouldCancel?: () => boolean,
+  onEngine?: (engine: string, failed: string[]) => void,
 ): Promise<TranscriptWord[]> {
   const b = bridge();
   if (!b) throw new Error('Native transcription is only available in the desktop app.');
@@ -86,6 +103,7 @@ export async function transcribeNative(
 
       const res = await b.nativeTranscribe(wav);
       if (!res.ok) throw new Error(res.error || 'Native transcription failed');
+      if (c === 0 && i === 0) onEngine?.(res.engine || 'fast', res.failed || []);
 
       for (const w of res.words || []) {
         const text = (w.word || '').trim();

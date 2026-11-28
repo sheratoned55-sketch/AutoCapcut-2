@@ -556,13 +556,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const useOnline =
             settings?.transcriptionMode === 'online' && !!settings?.groqApiKey && onlineAvailable();
 
+          let engineNote = '';
           const onPartProgress = (part: number, total: number, fraction: number) => {
             started = true;
             const overall = (part + fraction) / total;
             steps[1].progress = Math.round(10 + overall * 90);
-            steps[1].message = total > 1
+            steps[1].message = (total > 1
               ? `Transcribing audio — part ${part + 1}/${total}, ${Math.round(fraction * 100)}%`
-              : `Transcribing audio — ${Math.round(fraction * 100)}%`;
+              : `Transcribing audio — ${Math.round(fraction * 100)}%`) + engineNote;
             updateProject({ pipelineSteps: [...steps] });
             if (part !== loggedPart) {
               loggedPart = part;
@@ -592,12 +593,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 addLog('Using bundled offline engine (whisper.cpp) — free, unlimited, on your PC.');
                 transcript = await transcribeNative(
                   audioBlobs, offsets, onPartProgress, () => cancelTranscribeRef.current,
+                  (engine, failed) => {
+                    addLog(`Offline engine running: ${engine} build.`);
+                    for (const f of failed) addLog(`Engine build skipped — ${f}`, 'warn');
+                  },
                 );
                 nativeDone = true;
               } catch (nativeErr: any) {
                 if (nativeErr?.name === 'TranscriptionCancelled') throw nativeErr;
-                addLog(`Fast offline engine failed (${nativeErr.message}); using the in-browser engine (slower).`, 'warn');
-                steps[1].message = 'Fast engine could not run — using the slower in-browser engine…';
+                addLog(`Fast offline engine failed (${nativeErr.message}); using the in-browser engine (slower). Tip: Home → Settings → “Test offline engine” shows why.`, 'warn');
+                engineNote = ' · slower in-browser engine (fast engine failed — see Logs)';
+                started = false; // show the in-browser model download progress
+                steps[1].message = `Fast engine could not run (${String(nativeErr.message).slice(0, 140)}) — switching to the slower in-browser engine…`;
                 updateProject({ pipelineSteps: [...steps] });
               }
             }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.2
+
+**Transcription works again (stuck at “part 1/2, 0%”)**
+- The offline engine (whisper.cpp) is built from the **exact same version that v1.7.3 used** — the last build that transcribed correctly on your PC. 2.0–2.2 used a newer upstream version tuned to the build server's CPU, and 2.3.0–2.3.1 an older release; when the engine could not run, the app quietly switched to the very slow in-browser engine, which looked stuck.
+- Three engine builds are shipped and tried automatically: **Fast (AVX2)**, **Classic** (identical flags to v1.7.3) and **Compatible** (older CPUs). The one that works is remembered. Each build is test-run on the build server before packaging.
+- If an engine can't run, the progress text and Logs now say **why** (e.g. CPU not supported, missing Windows file, blocked by antivirus) instead of sitting at 0%. A stuck engine is abandoned after 4 minutes, not 10.
+- **Settings → Test offline engine** runs every engine build on a 2-second clip and shows which work on your PC and how fast.
+
 ## 2.3.1
 
 **Your pictures always show up**

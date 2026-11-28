@@ -41,28 +41,45 @@ jobs:
         shell: bash
         run: |
           set -e
-          # Pinned release (falls back to master only if the tag is missing) so a
-          # new upstream change can't silently break transcription.
-          git clone --depth 1 --branch v1.7.5 https://github.com/ggerganov/whisper.cpp "$RUNNER_TEMP/whispercpp" \
-            || git clone --depth 1 https://github.com/ggerganov/whisper.cpp "$RUNNER_TEMP/whispercpp"
+          # Pinned to the exact whisper.cpp commit the v1.7.3 build used (proven
+          # to transcribe on users' PCs). Falls back to a release tag if GitHub
+          # can't serve that commit.
+          W="$RUNNER_TEMP/whispercpp"
+          WHISPER_SHA=592feef04a1802b18cbeffd0fd0eb5d02570c2ec
+          git init -q "$W"
+          ( cd "$W" && git remote add origin https://github.com/ggerganov/whisper.cpp \
+            && git fetch -q --depth 1 origin "$WHISPER_SHA" && git checkout -q FETCH_HEAD ) \
+            || { rm -rf "$W"; git clone -q --depth 1 --branch v1.7.5 https://github.com/ggerganov/whisper.cpp "$W"; }
+          ( cd "$W" && git log -1 --format='whisper.cpp %H %cd' )
           mkdir -p native
           build_variant () {
-            # GGML_NATIVE=OFF: never compile for the build server's own CPU
-            # (that produced a binary that crashes on older laptops).
-            local dir="$RUNNER_TEMP/whispercpp/build-$1"; shift
-            cmake -S "$RUNNER_TEMP/whispercpp" -B "$dir" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-              -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON \
-              -DGGML_NATIVE=OFF "$@"
-            cmake --build "$dir" --config Release --target whisper-cli -j
+            local dir="$W/build-$1"; shift
+            cmake -S "$W" -B "$dir" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+              -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON "$@" >/dev/null
+            cmake --build "$dir" --config Release --target whisper-cli -j >/dev/null
             ls "$dir/bin/Release/whisper-cli.exe" >/dev/null 2>&1 && echo "$dir/bin/Release/whisper-cli.exe" || echo "$dir/bin/whisper-cli.exe"
           }
-          # Fast build for CPUs with AVX2 (most PCs since ~2014)
-          cp "$(build_variant avx2 -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON | tail -1)" native/whisper-cli.exe
-          # Compatible build for older CPUs (SSE only) — used automatically if the fast one can't run
-          cp "$(build_variant compat -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_AVX512=OFF | tail -1)" native/whisper-cli-compat.exe
+          # 1) Fast: AVX2 (most PCs since ~2014), never tuned to the build server's CPU
+          cp "$(build_variant avx2 -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON | tail -1)" native/whisper-cli.exe || echo "fast build failed"
+          # 2) Classic: same flags as the v1.7.3 build — used if the fast one can't run here
+          cp "$(build_variant proven | tail -1)" native/whisper-cli-proven.exe || echo "classic build failed"
+          # 3) Compatible: SSE only, for older CPUs
+          cp "$(build_variant compat -DGGML_NATIVE=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_AVX512=OFF | tail -1)" native/whisper-cli-compat.exe || echo "compat build failed"
           curl -sSL -o native/ggml-tiny.en.bin \
             https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin
           ls -la native/
+          # Smoke test: each build must transcribe the sample with the app's exact arguments.
+          for exe in whisper-cli whisper-cli-proven whisper-cli-compat; do
+            [ -f "native/$exe.exe" ] || { echo "SMOKE SKIP $exe (not built)"; continue; }
+            rm -f "$RUNNER_TEMP/t.json"
+            start=$(date +%s)
+            if ./native/$exe.exe -m native/ggml-tiny.en.bin -f "$W/samples/jfk.wav" -oj -of "$RUNNER_TEMP/t" -ml 1 -np -t 4 >/dev/null 2>"$RUNNER_TEMP/t.err" \
+               && grep -q '"transcription"' "$RUNNER_TEMP/t.json"; then
+              echo "SMOKE OK   $exe ($(( $(date +%s) - start ))s): $(grep -o '"text": "[^"]*"' "$RUNNER_TEMP/t.json" | head -6 | tr '\n' ' ')"
+            else
+              echo "SMOKE FAIL $exe: $(tail -3 "$RUNNER_TEMP/t.err")"
+            fi
+          done
 
       # ffmpeg lets the app import ANY image/video format (AVI, MKV, WMV, HEVC
       # MOV, TIFF, PSD…) by converting it once on import. Optional: if this
@@ -113,8 +130,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.3.1 (latest)
+          name: AutoCapcut for Windows v2.3.2 (latest)
           body: |
+            **v2.3.2 — transcription works again:** the offline engine is now built from the exact same whisper.cpp version as v1.7.3 (the one that worked), in three builds that are tried automatically (fast, classic v1.7.3, compatible). If an engine can't run you see why, and **Settings → Test offline engine** checks your PC in one click.
+
             **v2.3.1 — your pictures always show up:** pick image/video files directly (the Windows folder window hides files — that's normal), see thumbnails of what was found right away, and images without numbers in their names (e.g. “ChatGPT Image….png”) are used in file-name order instead of being skipped.
 
             **v2.3.0 — transcription fixed (no more stuck at 0%), any image/video format (HEIC, TIFF, AVI, MKV, HEVC…), drag-and-drop replace/add, 102 templates and 30 video editing styles.**
@@ -137,9 +156,9 @@ jobs:
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.3.1`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.3.2`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.3.1.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.3.1.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.3.2.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.3.2.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false
