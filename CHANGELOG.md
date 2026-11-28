@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.4.0
+
+**240 video editing styles**
+- 29 genres × 7 editing cuts = 203 new styles (240 total) in 18 groups: Documentary, History, True Crime, Mystery & Horror, Story, Kids, Calm & Spiritual, Education, Tech, Business, News, Lists & Facts, Travel & Lifestyle, Sports, Gaming, Social…
+- Cuts follow 2026 editing trends: **Classic**, **Cinematic** (parallax, light leaks, zoom-throughs), **Shorts / Fast** (beat-pulse cuts, bold one-word captions), **Minimal**, **Retro Film** (VHS/Super 8, RGB glitch), **Dark & Moody** (noir, vertigo, black dips) and **Velocity Edit** (speed-ramp zooms, spin & flash hits).
+- Each style sets camera motion, transitions, look, captions, sound flavour and story/photo templates placed on your segments. Style tab: search, group chips, “show more”.
+
+**Photo templates — you choose the images**
+- 33 new photo templates (135 templates total): polaroid trio, side by side, collage ×3 / ×4, diagonal VS, film strip, evidence board, phone / laptop / retro TV / cinema screen, magazine cover, newspaper photo page, profile circle, ID card, Wanted poster, case file folder, before/after slider, picture-in-picture, torn paper, vintage postcard, museum frame, instant photo develop, photo fan, zoom detail circle, location photo pin, photo timeline, social post, mosaic, iris reveal, three rows, scrapbook, hero photo title.
+- Template tab → **Images in this template**: pick any image from your project for each slot, or upload a new picture (kept with the project). Empty slots use the image under the template and the next ones. Works in preview and export; older photo templates (split compare, before/after, triptych, polaroid…) got image slots too.
+
+**Professional sound design**
+- 28 new in-app sounds (59 total), built with studio-style filtered layers: soft/heavy whoosh, swipe, zoom whoosh, reverse cymbal, whoosh + hit, tape stop, trailer braam, sub drop, cinematic hit, metal hit, text slam, low thud, short riser, tension strings, ghost whisper, radio static, text pop, type click, UI blip, notification, chime, magic shimmer, camera flash, mouse click, film projector, water drop, paper slide.
+- Auto sound design: a sound on **every image change** (not only transitions), matched sounds for all new transitions, **pops when template keywords/numbers appear**, photo-template sounds (flash, paper, notification…), caption keyword pops with density off / some / many. 6 new flavours: Cinematic, Horror, Hype, Tech, Calm, Kids. On by default for new projects.
+
+**More animation**
+- 16 new camera moves (26 total): velocity speed-ramp, beat pulse, 2.5D parallax, orbit, tilt up/down, snap zoom, diagonal drift, vertigo, elastic pop, impact shake, slow reveal, spiral, push & pull, float up, whip & settle.
+- 20 new transitions (37 total) incl. shape reveals (circle, heart, diamond, clock wipe, blinds, bars, split open, wipes, diagonal) plus flash cuts, light leak, RGB split, zoom-through, spin zoom, whip right/up, shake cut, drop-in.
+
+**Captions**
+- On by default for every new project.
+- When transcription was skipped or failed, captions use your script text; the Captions tab explains why and offers **Transcribe for captions** — adds word-by-word timing without changing segments, images or timing. The timeline says when there are no caption words yet.
+
 ## 2.3.2
 
 **Transcription works again (stuck at “part 1/2, 0%”)**

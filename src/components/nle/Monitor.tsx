@@ -4,7 +4,7 @@ import { useStore } from '../../store';
 import { Clip, Project } from '../../types';
 import { buildPartOffsets } from '../../lib/audio';
 import { frameDims, renderTimelineFrame, clipAt, type DrawSource } from '../../lib/render';
-import { composeProject, buildRenderCtx } from '../../lib/compose';
+import { composeProject, buildRenderCtx, templatePhotoIds, findMedia } from '../../lib/compose';
 import { duckEnvelope, synthSfx, TimeRemap, DEFAULT_AUDIO_MIX, SfxKind } from '../../lib/audiomix';
 import { resolveMediaBlob } from '../EditorScreen';
 import { usePlayhead } from './playhead';
@@ -58,15 +58,23 @@ export function Monitor() {
     const idx = cur ? clips.indexOf(cur) : 0;
     const want = new Set<string>();
     for (let k = Math.max(0, idx - 2); k <= Math.min(clips.length - 1, idx + 4); k++) if (clips[k].isImage) want.add(clips[k].media.id);
-    // templates may reference the clip after the current one too — covered by idx+4
+    // templates may reference the clip after the current one too — covered by idx+4;
+    // photo slots of nearby templates can point anywhere (picked images / uploads)
+    for (const id of templatePhotoIds(projRef.current, t - 1, t + 6)) {
+      const m = id.startsWith('blob:') ? null : findMedia(projRef.current, id);
+      if (id.startsWith('blob:') || (m && m.kind === 'image')) want.add(id);
+    }
     for (const [id, bmp] of cache.current) {
       if (!want.has(id) && cache.current.size > 10) { (bmp as any).close?.(); cache.current.delete(id); }
     }
     for (const id of want) {
       if (cache.current.has(id) || loading.current.has(id)) continue;
-      const clip = clips.find((c) => c.media.id === id)!;
+      const media = id.startsWith('blob:') ? null : findMedia(projRef.current, id);
+      if (!media && !id.startsWith('blob:')) continue;
       loading.current.add(id);
-      resolveMediaBlob(projRef.current, clip.media).then(async (blob) => {
+      const blobP: Promise<Blob | null> = media ? resolveMediaBlob(projRef.current, media)
+        : import('../../lib/db').then(async ({ getBlob }) => (await getBlob(id.slice(5))) || null);
+      blobP.then(async (blob) => {
         if (!blob) return;
         try {
           const bmp = await createImageBitmap(blob, { resizeWidth: Math.max(W, H) * 1.25 | 0, resizeQuality: 'medium' } as any);
@@ -79,11 +87,11 @@ export function Monitor() {
   useEffect(() => () => { cache.current.forEach((b) => (b as any).close?.()); cache.current.clear(); }, [project.id]);
   // Clips changed (auto build, re-fetch, replace) → reload sources around the playhead.
   useEffect(() => {
-    const ids = new Set(project.clips.map((c) => c.media.id));
+    const ids = new Set([...project.clips.map((c) => c.media.id), ...templatePhotoIds(project)]);
     for (const [id, b] of cache.current) if (!ids.has(id)) { (b as any).close?.(); cache.current.delete(id); }
     ensureAround(timeRef.current);
     dirtyRef.current = true;
-  }, [project.clips, ensureAround]);
+  }, [project.clips, project.templateInstances, ensureAround]);
 
   // ─── Audio parts ───
   const partDurations = project.audioPartDurations?.length ? project.audioPartDurations : [project.audioDuration];

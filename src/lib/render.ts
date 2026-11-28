@@ -1,7 +1,7 @@
 import { Muxer, ArrayBufferTarget, StreamTarget } from 'mp4-muxer';
 import { Clip, ClipAnimationConfig, ClipTransition, VideoExportSettings, ResolutionPreset, AspectRatio, ImageFit } from '../types';
 import { computeTransform, FrameTransform, hasAnimation } from './animations';
-import { transitionLayers, transitionFlash, TRANS_NONE_ID } from './transitions';
+import { transitionLayers, transitionFlash, maskPath, TRANS_NONE_ID } from './transitions';
 
 // ─────────────────────────────────────────────────────────────────
 // Canvas renderer + standalone MP4 exporter.
@@ -200,12 +200,18 @@ export function renderTimelineFrame(ctx: Ctx2D, time: number, r: TimelineRenderC
         rotate: base.rotate + (layer.rotate || 0),
         opacity: base.opacity * layer.alpha,
       };
-      drawLayer(ctx, r, c.media.id, merged, false);
+      if (layer.mask) {
+        if (layer.mask.p <= 0) continue;
+        ctx.save(); maskPath(ctx as any, layer.mask.shape, layer.mask.p, r.W, r.H); ctx.clip();
+        drawLayer(ctx, r, c.media.id, merged, false);
+        ctx.restore();
+      } else drawLayer(ctx, r, c.media.id, merged, false);
     }
     const flash = transitionFlash(tcfg.transId, p);
     if (flash && flash.alpha > 0) {
       ctx.save(); ctx.globalAlpha = Math.min(1, flash.alpha); ctx.fillStyle = flash.color;
       if (tcfg.transId === 'film-burn') ctx.globalCompositeOperation = 'screen';
+      else if (flash.blend) ctx.globalCompositeOperation = flash.blend;
       ctx.fillRect(0, 0, r.W, r.H); ctx.restore();
     }
     r.post?.(ctx, time, clip, idx);

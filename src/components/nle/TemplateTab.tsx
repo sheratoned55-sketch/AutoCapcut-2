@@ -1,13 +1,17 @@
-import { useMemo, useState } from 'react';
-import { Plus, Trash2, Wand2, Copy, Play } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, Trash2, Wand2, Copy, Play, ImagePlus, X, Upload } from 'lucide-react';
 import { SFX_LIBRARY } from '../../lib/audiomix';
 import { previewSfx } from './InspectorTabs';
 import { useStore } from '../../store';
-import { Easing, TemplateInstance } from '../../types';
+import { Easing, MediaItem, Project, TemplateInstance } from '../../types';
+import { projectImages, templateSlotIds, findMedia } from '../../lib/compose';
+import { resolveMediaBlob } from '../EditorScreen';
+import { genId } from '../../lib/fs';
+import { saveBlob } from '../../lib/db';
 import { TEMPLATES, templateDef, newTemplateInstance, drawTemplate } from '../../lib/templates';
 import { paintVisual } from '../../lib/visuals';
 import { usePlayhead, usePlayheadTime } from './playhead';
-import { Btn, HoverCanvas, Section, Select, Slider, fmtTime } from '../ui';
+import { Btn, HoverCanvas, Section, Select, Slider, fmtTime, pickFiles } from '../ui';
 
 // Sample "photos" for previews — generated in-app, cached.
 const sampleCache: Record<string, HTMLCanvasElement> = {};
@@ -114,6 +118,7 @@ export function TemplateTab({ selectedId, onSelect }: { selectedId?: string; onS
                 : <input className="nle-input" value={sel.texts[f.key] ?? f.def} onChange={(e) => patch({ texts: { ...sel.texts, [f.key]: e.target.value } })} />}
             </label>
           ))}
+          {(def.photos || 0) > 0 && <ImageSlots project={project} inst={sel} n={def.photos!} onChange={(images) => patch({ images })} />}
           <Slider label="Start" value={sel.start} min={0} max={Math.max(1, total)} step={0.1} format={fmtTime} onChange={(v) => patch({ start: v })} />
           <Slider label="Duration" value={sel.duration} min={1} max={20} step={0.1} format={(v) => `${v.toFixed(1)}s`} onChange={(v) => patch({ duration: v })} />
           <Slider label="Animation speed" value={sel.speed} min={0.25} max={3} step={0.05} format={(v) => `${v.toFixed(2)}×`} onChange={(v) => patch({ speed: v })} />
@@ -155,6 +160,87 @@ export function TemplateTab({ selectedId, onSelect }: { selectedId?: string; onS
           </Section>
         </>
       )}
+    </div>
+  );
+}
+
+/** Object URLs for image thumbnails (project media or uploaded "blob:" refs), revoked on unmount. */
+function useThumbs(project: Project, ids: string[]): Record<string, string> {
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const key = ids.join('|');
+  useEffect(() => {
+    let alive = true; const made: string[] = [];
+    (async () => {
+      const out: Record<string, string> = {};
+      for (const id of ids) {
+        if (!id) continue;
+        try {
+          let blob: Blob | null = null;
+          if (id.startsWith('blob:')) { const { getBlob } = await import('../../lib/db'); blob = (await getBlob(id.slice(5))) || null; }
+          else { const m = findMedia(project, id); if (m) blob = await resolveMediaBlob(project, m); }
+          if (blob) { const u = URL.createObjectURL(blob); made.push(u); out[id] = u; }
+        } catch { /* skip */ }
+        if (!alive) break;
+      }
+      if (alive) setUrls(out);
+    })();
+    return () => { alive = false; made.forEach((u) => URL.revokeObjectURL(u)); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, project.id]);
+  return urls;
+}
+
+/** Choose which images go into each photo slot of a template. */
+function ImageSlots({ project, inst, n, onChange }: { project: Project; inst: TemplateInstance; n: number; onChange: (images: string[]) => void }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const resolved = templateSlotIds(project, inst);
+  const pool: MediaItem[] = useMemo(() => projectImages(project), [project]);
+  const thumbIds = useMemo(() => [...new Set([...resolved, ...(open !== null ? pool.slice(0, 60).map((m) => m.id) : [])])], [resolved.join('|'), open, pool]);
+  const urls = useThumbs(project, thumbIds);
+  const set = (i: number, ref: string) => { const next = Array.from({ length: n }, (_, k) => inst.images?.[k] || ''); next[i] = ref; onChange(next); setOpen(null); };
+  const upload = async (i: number) => {
+    const [file] = await pickFiles('image/*', false);
+    if (!file) return;
+    const id = 'tplimg_' + genId();
+    await saveBlob(id, file);
+    set(i, 'blob:' + id);
+  };
+  return (
+    <div data-qa="tpl-slots" className="space-y-1.5">
+      <span className="block text-xs text-ink-200">Images in this template ({n})</span>
+      <div className="grid grid-cols-4 gap-1.5">
+        {Array.from({ length: n }, (_, i) => {
+          const picked = inst.images?.[i];
+          const id = resolved[i];
+          return (
+            <div key={i} className={`relative rounded border ${open === i ? 'border-accent' : 'border-ink-600'} bg-ink-900 overflow-hidden`}>
+              <button data-qa="tpl-slot" onClick={() => setOpen(open === i ? null : i)} className="block w-full aspect-video" title="Choose image">
+                {id && urls[id] ? <img src={urls[id]} alt="" className="w-full h-full object-cover" /> : <span className="flex items-center justify-center h-full text-ink-400"><ImagePlus size={14} /></span>}
+              </button>
+              <span className="absolute left-0.5 top-0.5 text-[9px] px-1 rounded bg-black/70 text-white">{i + 1}{picked ? '' : ' · auto'}</span>
+              {picked && <button title="Back to automatic" onClick={() => set(i, '')} className="absolute right-0.5 top-0.5 bg-black/70 rounded p-0.5 text-ink-200 hover:text-red-400"><X size={10} /></button>}
+            </div>
+          );
+        })}
+      </div>
+      {open !== null && (
+        <div data-qa="tpl-slot-picker" className="rounded border border-ink-600 bg-ink-900 p-1.5 space-y-1.5">
+          <div className="flex items-center gap-1.5">
+            <span className="text-2xs text-ink-300 flex-1">Choose image for slot {open + 1}</span>
+            <Btn size="sm" variant="subtle" onClick={() => upload(open)}><Upload size={11} /> Upload</Btn>
+            <Btn size="sm" onClick={() => set(open, '')}>Auto</Btn>
+          </div>
+          <div className="grid grid-cols-4 gap-1 max-h-48 overflow-y-auto">
+            {pool.slice(0, 60).map((m) => (
+              <button key={m.id} data-qa="tpl-slot-option" onClick={() => set(open, m.id)} title={m.name} className={`aspect-video rounded overflow-hidden border ${resolved[open] === m.id ? 'border-accent' : 'border-transparent hover:border-ink-400'}`}>
+                {urls[m.id] ? <img src={urls[m.id]} alt="" className="w-full h-full object-cover" /> : <span className="block w-full h-full bg-ink-800" />}
+              </button>
+            ))}
+            {!pool.length && <p className="col-span-4 text-2xs text-ink-400">No images in this project yet — use Upload.</p>}
+          </div>
+        </div>
+      )}
+      <p className="text-2xs text-ink-400">“auto” = the image under the template, then the next ones. Pick any image from your project or upload a new one.</p>
     </div>
   );
 }

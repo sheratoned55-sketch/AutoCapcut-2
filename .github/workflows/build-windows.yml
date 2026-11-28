@@ -130,8 +130,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.3.2 (latest)
+          name: AutoCapcut for Windows v2.4.0 (latest)
           body: |
+            **v2.4.0 — 240 video editing styles, photo templates where you choose the images, 59 professional sound effects, 26 camera moves, 37 transitions, and captions that always work.**
+
+            - **240 editing styles** in 18 groups (documentary, history, true crime, mystery & horror, AI story, kids, spiritual, science, tech, money, news, top-10 lists, travel, food, sports, gaming, Reddit stories, podcast, anime…), each in 7 cuts: Classic, Cinematic, Shorts / Fast, Minimal, Retro Film, Dark & Moody and Velocity Edit. Search + show more in the Style tab.
+            - **33 photo templates** (collages, polaroids, evidence board, case file, Wanted poster, phone / laptop / TV / cinema screens, magazine cover, before/after slider, film strip, scrapbook…) — in the Template tab choose **which images go in each slot** from your project, or upload a new picture.
+            - **59 sound effects made in the app** (28 new: braam, cinematic hit, whoosh + hit, heavy whoosh, swipe, zoom whoosh, reverse cymbal, sub drop, slam, tension strings, ghost whisper, camera flash, notification…). Auto sound design now plays a sound on **every image change**, every transition, when **template text and keywords appear**, and on caption keywords (density: off / some / many). On by default for new projects.
+            - **16 new camera moves** (velocity speed-ramp, beat pulse, 2.5D parallax, orbit, snap zoom, vertigo, elastic pop, impact shake, spiral, whip & settle…) and **20 new transitions** (circle / heart / diamond reveals, wipes, blinds, clock wipe, light leak, RGB split, flash cuts, zoom-through, spin zoom, shake cut…).
+            - **Captions fixed:** on by default; when transcription was skipped they use your script text, and the Captions tab has **Transcribe for captions** — adds word-by-word captions without touching your segments, images or timing.
+
             **v2.3.2 — transcription works again:** the offline engine is now built from the exact same whisper.cpp version as v1.7.3 (the one that worked), in three builds that are tried automatically (fast, classic v1.7.3, compatible). If an engine can't run you see why, and **Settings → Test offline engine** checks your PC in one click.
 
             **v2.3.1 — your pictures always show up:** pick image/video files directly (the Windows folder window hides files — that's normal), see thumbnails of what was found right away, and images without numbers in their names (e.g. “ChatGPT Image….png”) are used in file-name order instead of being skipped.
@@ -156,9 +164,9 @@ jobs:
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.3.2`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.4.0`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.3.2.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.3.2.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.4.0.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.4.0.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false

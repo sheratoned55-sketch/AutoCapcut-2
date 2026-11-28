@@ -173,6 +173,7 @@ export function Timeline({ selection, onSelect }: { selection: TimelineSelection
                 style={{ left: l.start * pps, width: Math.max(2, (l.end - l.start) * pps - 1) }} title={l.text}>{(l.end - l.start) * pps > 30 ? l.text : ''}</div>
             ))}
             {!project.captions?.enabled && <span className="absolute left-2 top-1 text-2xs text-ink-500">Captions off — enable in the Captions tab</span>}
+            {project.captions?.enabled && !comp.captionLines.length && <span className="absolute left-2 top-1 text-2xs text-amber-400/80">No caption words yet — Captions tab → “Transcribe for captions”</span>}
           </Row>
 
           <Row label="Voiceover" icon={<Mic size={12} />} h={TRACK_H.voice}>

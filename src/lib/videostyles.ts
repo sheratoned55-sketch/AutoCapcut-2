@@ -14,7 +14,9 @@ import { extractKeywords } from './text';
 export interface VideoStyle {
   id: string;
   name: string;
-  group?: 'Documentary' | 'Story' | 'YouTube' | 'Social' | 'Business' | 'Lifestyle';
+  group?: string;
+  /** sound design flavour (else derived from the id) */
+  flavor?: string;
   desc: string;
   motion: MotionStyleId;
   amount: number;
@@ -79,6 +81,80 @@ export const VIDEO_STYLES: VideoStyle[] = [
   { id: 'top-list', group: 'YouTube', name: 'Top 5 Countdown', desc: 'Numbered countdown cards #5 → #1, bold captions', motion: 'viral', amount: 0.1, transitions: ['zoom-cut', 'fade-black'], transitionDuration: 0.3, punchIn: true, caption: 'big-hook', look: 'youtube-explainer', intro: 'kinetic', countdown: 5, subscribe: true, outro: true },
 
 ];
+
+// ─── 200+ more: genre × editing variant ──────────────────────────
+// Built from what faceless YouTube / Shorts channels use in 2026: velocity
+// (speed-ramp) edits, beat-synced punch-ins, glitch & RGB hits, light leaks,
+// minimal aesthetic, gritty documentary grades, photo-collage storytelling and
+// bold one-word captions. Each genre has its own look, captions, story
+// templates and sound flavour; each variant changes how it is cut.
+interface Genre {
+  key: string; name: string; group: string; look: string; motion: MotionStyleId; caption: string; flavor: string;
+  transitions: string[]; inserts: string[]; extra?: Partial<VideoStyle>;
+}
+const GENRES: Genre[] = [
+  { key: 'nature', name: 'Nature & Wildlife', group: 'Documentary', look: 'nat-geo', motion: 'documentary', caption: 'doc-serif', flavor: 'documentary', transitions: ['dissolve', 'light-leak'], inserts: ['ph-iris-reveal', 'pl-coords', 'lt-doc'], extra: { labels: 3, mapPin: true } },
+  { key: 'ancient', name: 'Ancient History', group: 'History', look: 'national-archive', motion: 'documentary', caption: 'doc-serif', flavor: 'documentary', transitions: ['dissolve', 'film-burn'], inserts: ['ph-frame-gold', 'pl-date', 'ph-timeline-photos'], extra: { intro: 'title-card', timeline: true, labels: 3 } },
+  { key: 'war', name: 'War & Military', group: 'History', look: 'newsreel-ww2', motion: 'cinematic', caption: 'doc-serif', flavor: 'cinematic', transitions: ['fade-black', 'flash-black', 'film-burn'], inserts: ['ph-newspaper-photo', 'pl-date', 'ph-filmstrip'], extra: { intro: 'cinematic-intro', timeline: true, mapPin: true } },
+  { key: 'crime', name: 'True Crime Case', group: 'True Crime', look: 'true-crime', motion: 'handheld', caption: 'karaoke', flavor: 'true-crime', transitions: ['film-burn', 'fade-black'], inserts: ['ph-case-file', 'ph-evidence-board', 'ph-wanted'], extra: { intro: 'title-card', documentZoom: true, labels: 3 } },
+  { key: 'cold-case', name: 'Cold Case Files', group: 'True Crime', look: 'evidence', motion: 'slow-reveal', caption: 'typewriter', flavor: 'true-crime', transitions: ['flash-black', 'dissolve'], inserts: ['ph-id-card', 'ph-case-file', 'no-redacted'], extra: { intro: 'typewriter', spotlight: true } },
+  { key: 'mystery', name: 'Unsolved Mystery', group: 'Mystery & Horror', look: 'horror', motion: 'vertigo', caption: 'glitch', flavor: 'horror', transitions: ['fade-black', 'rgb-split'], inserts: ['ph-evidence-board', 'co-question', 'no-redacted'], extra: { intro: 'glitch', chapters: 3 } },
+  { key: 'horror', name: 'Horror Story', group: 'Mystery & Horror', look: 'horror', motion: 'handheld', caption: 'glitch', flavor: 'horror', transitions: ['flash-black', 'glitch'], inserts: ['ph-tv', 'no-chat', 'ph-torn-paper'], extra: { intro: 'typewriter' } },
+  { key: 'paranormal', name: 'Paranormal Footage', group: 'Mystery & Horror', look: 'cctv', motion: 'impact-shake', caption: 'typewriter', flavor: 'horror', transitions: ['rgb-split', 'shake-cut'], inserts: ['ph-tv', 'pl-time', 'co-question'], extra: { spotlight: true } },
+  { key: 'ai-story', name: 'AI Story / Fairy Tale', group: 'Story', look: 'dreamy-ai', motion: 'storytelling', caption: 'fade-line', flavor: 'dreamy', transitions: ['dissolve', 'light-leak', 'circle-reveal'], inserts: ['ph-iris-reveal', 'quote-card', 'ph-hero-title'], extra: { intro: 'cinematic-intro', chapters: 3 } },
+  { key: 'kids', name: 'Kids Story', group: 'Kids', look: 'modern-clean', motion: 'elastic', caption: 'bounce', flavor: 'kids', transitions: ['circle-reveal', 'heart-reveal', 'drop-in'], inserts: ['ph-polaroid-trio', 'co-pulse', 'ti-bold'], extra: { intro: 'kinetic' } },
+  { key: 'moral', name: 'Moral / Life Lesson', group: 'Story', look: 'cinematic-epic', motion: 'parallax', caption: 'big-hook', flavor: 'cinematic', transitions: ['fade-black', 'light-leak'], inserts: ['quote-card', 'ti-stacked', 'ph-hero-title'], extra: { quote: true } },
+  { key: 'spiritual', name: 'Spiritual & Calm', group: 'Calm & Spiritual', look: 'dreamy-ai', motion: 'float-up', caption: 'fade-line', flavor: 'calm', transitions: ['dissolve', 'light-leak'], inserts: ['quote-card', 'ti-serif', 'ph-iris-reveal'], extra: { quote: true } },
+  { key: 'biography', name: 'Life Story / Biography', group: 'Documentary', look: 'old-photo-album', motion: 'documentary', caption: 'doc-serif', flavor: 'documentary', transitions: ['dissolve', 'film-burn'], inserts: ['ph-circle-profile', 'ph-timeline-photos', 'ph-frame-gold'], extra: { intro: 'title-card', timeline: true } },
+  { key: 'space', name: 'Science & Space', group: 'Education', look: 'nat-geo', motion: 'orbit', caption: 'minimal', flavor: 'tech', transitions: ['zoom-through', 'dissolve'], inserts: ['ph-zoom-detail', 'lt-tech', 'co-bracket'], extra: { facts: 2 } },
+  { key: 'tech', name: 'Tech & AI News', group: 'Tech', look: 'modern-clean', motion: 'parallax', caption: 'word-pop', flavor: 'tech', transitions: ['rgb-split', 'slide-left', 'zoom-in'], inserts: ['ph-laptop', 'ph-phone', 'ti-neon'], extra: { intro: 'glitch' } },
+  { key: 'finance', name: 'Money & Investing', group: 'Business', look: 'youtube-explainer', motion: 'explainer', caption: 'keyword', flavor: 'explainer', transitions: ['zoom-cut', 'wipe-left'], inserts: ['co-box', 'ti-bignum', 'da-bars'], extra: { counter: true } },
+  { key: 'case-study', name: 'Business Case Study', group: 'Business', look: 'modern-clean', motion: 'news', caption: 'pill', flavor: 'news', transitions: ['push-up', 'slide-left'], inserts: ['ph-magazine', 'lt-split', 'da-compare'], extra: { counter: true } },
+  { key: 'news', name: 'Breaking News Story', group: 'News', look: 'modern-clean', motion: 'news', caption: 'ticker', flavor: 'news', transitions: ['slide-left', 'flash-white'], inserts: ['ph-newspaper-photo', 'pl-time', 'lt-news'], extra: { breaking: true, labels: 3 } },
+  { key: 'geo', name: 'Geopolitics & Maps', group: 'News', look: 'nat-geo', motion: 'slideshow', caption: 'minimal', flavor: 'news', transitions: ['slide-left', 'zoom-through'], inserts: ['ph-map-photo', 'pl-coords', 'map-journey'], extra: { mapPin: true, labels: 4 } },
+  { key: 'top10', name: 'Top 10 Countdown', group: 'Lists & Facts', look: 'youtube-explainer', motion: 'viral', caption: 'big-hook', flavor: 'hype', transitions: ['zoom-cut', 'flash-white'], inserts: [], extra: { countdown: 10, intro: 'kinetic', subscribe: true } },
+  { key: 'facts', name: 'Facts & Trivia', group: 'Lists & Facts', look: 'youtube-explainer', motion: 'explainer', caption: 'word-pop', flavor: 'explainer', transitions: ['zoom-cut', 'slide-left'], inserts: ['co-question', 'fact-box', 'co-check'], extra: { facts: 3 } },
+  { key: 'travel', name: 'Travel Vlog', group: 'Travel & Lifestyle', look: 'nat-geo', motion: 'whip-settle', caption: 'bounce', flavor: 'storytelling', transitions: ['whip-left', 'whip-right', 'zoom-through'], inserts: ['ph-vintage-postcard', 'pl-bar', 'ph-map-photo'], extra: { mapPin: true } },
+  { key: 'food', name: 'Food & Recipe', group: 'Travel & Lifestyle', look: 'modern-clean', motion: 'push-pull', caption: 'pill', flavor: 'kids', transitions: ['circle-reveal', 'slide-left'], inserts: ['ph-collage-3', 'co-tag', 'da-checklist'] },
+  { key: 'fitness', name: 'Fitness & Sports', group: 'Sports', look: 'youtube-explainer', motion: 'impact-shake', caption: 'thick-outline', flavor: 'hype', transitions: ['shake-cut', 'zoom-cut', 'whip-left'], inserts: ['ti-bignum', 'pl-time', 'da-progress'] },
+  { key: 'gaming', name: 'Gaming Recap', group: 'Gaming', look: 'cinematic-epic', motion: 'beat-pulse', caption: 'glitch', flavor: 'tech', transitions: ['rgb-split', 'glitch', 'zoom-cut'], inserts: ['ti-neon', 'so-follow', 'ph-split-diagonal'], extra: { intro: 'glitch' } },
+  { key: 'luxury', name: 'Luxury & Fashion', group: 'Travel & Lifestyle', look: 'modern-clean', motion: 'slow-reveal', caption: 'letterbox', flavor: 'calm', transitions: ['dissolve', 'wipe-left'], inserts: ['ph-magazine', 'ti-serif', 'ph-frame-gold'] },
+  { key: 'reddit', name: 'Reddit / Story Time', group: 'Social', look: 'modern-clean', motion: 'beat-pulse', caption: 'hormozi', flavor: 'viral', transitions: ['zoom-cut', 'whip-left'], inserts: ['ph-social-post', 'no-chat', 'so-comment'], extra: { intro: 'kinetic', subscribe: true } },
+  { key: 'memories', name: 'Memories & Wedding', group: 'Travel & Lifestyle', look: 'dreamy-ai', motion: 'float-up', caption: 'fade-line', flavor: 'dreamy', transitions: ['dissolve', 'light-leak', 'heart-reveal'], inserts: ['ph-polaroid-trio', 'ph-scrapbook', 'ph-instant-develop'], extra: { intro: 'photo-stack' } },
+  { key: 'podcast', name: 'Podcast & Interview', group: 'Social', look: 'modern-clean', motion: 'handheld', caption: 'karaoke', flavor: 'viral', transitions: ['zoom-cut', 'flash-white'], inserts: ['ph-circle-profile', 'lt-pill', 'so-comment'] },
+  { key: 'anime', name: 'Anime & Manga Recap', group: 'Story', look: 'youtube-explainer', motion: 'snap-zoom', caption: 'shadow-3d', flavor: 'hype', transitions: ['flash-white', 'spin-zoom', 'diagonal-wipe'], inserts: ['ph-split-diagonal', 'ti-zoom', 'kinetic-text'], extra: { intro: 'kinetic' } },
+];
+
+interface Variant { key: string; name: string; desc: string; apply: (g: Genre) => Partial<VideoStyle> }
+const VARIANTS: Variant[] = [
+  { key: 'classic', name: 'Classic', desc: 'the genre’s signature look and pacing', apply: (g) => ({ motion: g.motion, transitions: g.transitions, caption: g.caption, look: g.look, flavor: g.flavor }) },
+  { key: 'cinematic', name: 'Cinematic', desc: 'parallax push-ins, light leaks, zoom-throughs, letterbox captions', apply: (g) => ({ motion: 'parallax', amount: 0.1, transitions: ['light-leak', 'zoom-through', 'fade-black'], transitionDuration: 0.6, caption: 'letterbox', look: ['horror', 'true-crime', 'newsreel-ww2', 'national-archive', 'old-photo-album', 'cctv', 'evidence'].includes(g.look) ? g.look : 'cinematic-epic', flavor: g.flavor === 'horror' || g.flavor === 'true-crime' ? g.flavor : 'cinematic', intro: 'cinematic-intro' }) },
+  { key: 'shorts', name: 'Shorts / Fast', desc: 'beat-pulse cuts, swipes, bold one-word captions — made for 9:16', apply: (g) => ({ motion: 'beat-pulse', amount: 0.12, transitions: ['zoom-cut', 'whip-left', 'flash-white'], transitionDuration: 0.22, punchIn: true, caption: 'hormozi', flavor: g.flavor === 'calm' || g.flavor === 'documentary' ? 'viral' : g.flavor === 'horror' ? 'horror' : 'hype', intro: 'kinetic', subscribe: true }) },
+  { key: 'minimal', name: 'Minimal', desc: 'slow floats, soft dissolves, clean small captions', apply: (g) => ({ motion: 'float-up', amount: 0.06, transitions: ['dissolve'], transitionDuration: 0.9, punchIn: false, caption: 'minimal', look: g.look === 'horror' ? 'film-noir' : 'modern-clean', flavor: 'calm' }) },
+  { key: 'retro', name: 'Retro Film', desc: 'VHS / Super 8 grain, glitch & RGB hits, typewriter captions', apply: (g) => ({ motion: 'handheld', amount: 0.09, transitions: ['rgb-split', 'film-burn', 'glitch'], transitionDuration: 0.4, caption: 'typewriter', look: ['kids', 'memories', 'travel', 'food', 'luxury'].includes(g.key) ? 'super8' : 'vhs-90s', flavor: 'retro', intro: 'typewriter' }) },
+  { key: 'dark', name: 'Dark & Moody', desc: 'noir grade, vertigo pushes, black dips, tension sounds', apply: (g) => ({ motion: 'vertigo', amount: 0.1, transitions: ['flash-black', 'fade-black', 'diagonal-wipe'], transitionDuration: 0.5, caption: 'doc-serif', look: g.look === 'cctv' ? 'cctv' : 'film-noir', flavor: g.flavor === 'kids' ? 'storytelling' : g.flavor === 'hype' || g.flavor === 'viral' ? 'cinematic' : 'true-crime', intro: 'glitch' }) },
+  { key: 'velocity', name: 'Velocity Edit', desc: 'speed-ramp zooms, spin & zoom-through hits, flash cuts', apply: (g) => ({ motion: 'velocity', amount: 0.11, transitions: ['zoom-through', 'spin-zoom', 'flash-white'], transitionDuration: 0.35, punchIn: true, caption: 'word-pop', flavor: g.flavor === 'calm' ? 'cinematic' : g.flavor === 'horror' ? 'horror' : 'hype' }) },
+];
+
+function generateStyles(): VideoStyle[] {
+  const out: VideoStyle[] = [];
+  for (const g of GENRES) for (const v of VARIANTS) {
+    const ap = v.apply(g);
+    out.push({
+      id: `${g.key}--${v.key}`, name: `${g.name} · ${v.name}`, group: g.group,
+      desc: `${g.name}: ${v.desc}`,
+      motion: g.motion, amount: 0.09, transitions: g.transitions, transitionDuration: 0.5, punchIn: false,
+      caption: g.caption, look: g.look, flavor: g.flavor,
+      outro: g.group !== 'Social' && v.key !== 'shorts',
+      inserts: v.key === 'minimal' ? g.inserts.slice(0, 1) : g.inserts,
+      ...g.extra,
+      ...ap,
+      ...(g.extra?.countdown ? { countdown: g.extra.countdown } : {}),
+    });
+  }
+  return out;
+}
+VIDEO_STYLES.push(...generateStyles());
 
 export const videoStyle = (id?: string) => VIDEO_STYLES.find((v) => v.id === id);
 
@@ -209,7 +285,7 @@ export function applyVideoStyle(project: Project, id: string, opts: { templates:
   if (opts.captions) up.captions = { ...(project.captions || { enabled: true }), enabled: project.captions?.enabled ?? true, styleId: v.caption, overrides: undefined };
   if (opts.sounds) {
     const mix = { ...DEFAULT_AUDIO_MIX, ...(project.audioMix || {}) };
-    up.audioMix = { ...mix, sfx: { ...DEFAULT_AUDIO_MIX.sfx, ...(mix.sfx || {}), smart: true, flavor: flavorForPack(v.id) } };
+    up.audioMix = { ...mix, sfx: { ...DEFAULT_AUDIO_MIX.sfx, ...(mix.sfx || {}), smart: true, flavor: v.flavor || flavorForPack(v.id) } };
   }
   const userTemplates = (project.templateInstances || []).filter((t) => !t.auto);
   up.templateInstances = opts.templates ? [...userTemplates, ...buildAutoTemplates(v, { ...project, templateInstances: userTemplates })].sort((a, b) => a.start - b.start) : userTemplates;
@@ -234,7 +310,10 @@ function fillTexts(id: string, sentence: string, projectName: string): Record<st
     if (k === 'name' || k === 'label' || k === 'headline' || k === 'tag') out[k] = (proper || phrase).toUpperCase();
     else if (k === 'title') out[k] = d.group === 'Location & Time' ? (id === 'pl-date' ? (year || phrase) : id === 'pl-day' ? fd.def : (proper || phrase)) : d.group === 'Lower Thirds' ? (year ? `${phrase} · ${year}` : phrase) : phrase;
     else if (k === 'sub' || k === 'detail') out[k] = year || kw.slice(1).join(' · ') || '';
-    else if (['text', 'quote', 'body', 'fact', 'caption'].includes(k)) out[k] = id === 'no-chat' ? fd.def : short;
+    else if (['text', 'quote', 'body', 'fact', 'caption'].includes(k)) out[k] = id === 'no-chat' ? fd.def : k === 'text' && id === 'ph-phone' ? short.slice(0, 38) : short;
+    else if (/^cap[1-3]$/.test(k)) { const w = kw[Number(k[3]) - 1]; if (w) out[k] = w[0].toUpperCase() + w.slice(1); }
+    else if (k === 'role') out[k] = kw.slice(1).map((w) => w[0].toUpperCase() + w.slice(1)).join(' · ') || fd.def;
+    else if (k === 'years') { const ys = [...new Set((sentence.match(/\b(1[5-9]\d\d|20\d\d)\b/g) || []))]; if (ys.length >= 2) out[k] = ys.slice(0, 3).join(', '); }
   }
   return out;
 }

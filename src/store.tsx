@@ -9,7 +9,7 @@ import { parseMediaName, naturalSort, buildTimeline } from './lib/matching';
 import { exportCapCutDraft, exportSrtCsv, importTemplateFromFolder, simulateExportWithMockTemplate, ValidationReport } from './lib/export';
 import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal } from './lib/render';
 import { catalogFor } from './lib/animations';
-import { composeProject, buildRenderCtx } from './lib/compose';
+import { composeProject, buildRenderCtx, templatePhotoIds, findMedia } from './lib/compose';
 import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUDIO_MIX } from './lib/audiomix';
 import { placeUnnumbered } from './lib/mediaorder';
 import { segmentsFromTranscript, segmentsFromTranscriptN, generateVisualBlob, pickDesign, keywordsFor, VISUAL_DESIGNS, VisualDesignId } from './lib/visuals';
@@ -56,6 +56,9 @@ interface StoreContextValue {
   retimeSegments: (segments: Segment[]) => Promise<void>;
   runPipeline: () => Promise<void>;
   skipTranscription: () => void;
+  /** Transcribe the voiceover for captions only — segments, media and timing are left exactly as they are. */
+  transcribeForCaptions: () => Promise<boolean>;
+  captionJob: { message: string; progress: number } | null;
   reconnectFolders: () => Promise<void>;
   exportDraft: (draftsRoot: string, template: CapCutTemplate | null) => Promise<{ blob: Blob; report: ValidationReport; draftMeta: any }>;
   exportFallback: () => Promise<Blob>;
@@ -154,6 +157,11 @@ function blankProject(name: string, folders: FolderRefs): Project {
     transcript: [],
     pipelineSteps: defaultPipelineSteps(),
     processed: false,
+    // Captions on by default — they follow your voiceover word by word.
+    captions: { enabled: true, styleId: 'karaoke', animate: true },
+    // Professional sound design on by default: a sound on every image change,
+    // transition, template text and caption keyword (all made in-app).
+    audioMix: { ...DEFAULT_AUDIO_MIX, sfx: { ...DEFAULT_AUDIO_MIX.sfx, smart: true, flavor: 'documentary', everyCut: true, templateText: true, keywordDensity: 'some' } },
   };
 }
 
@@ -1262,6 +1270,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     }
 
+    // Images picked for template photo slots (other images / uploads).
+    for (const id of templatePhotoIds(project)) {
+      if (imageBitmaps.has(id) || videoElements.has(id)) continue;
+      try {
+        let blob: Blob | null = null;
+        if (id.startsWith('blob:')) blob = (await getBlob(id.slice(5))) || null;
+        else { const m = findMedia(project, id); if (m && m.kind === 'image') blob = blobs.get(id) || null; }
+        if (blob) imageBitmaps.set(id, await createImageBitmap(blob));
+      } catch { /* undecodable */ }
+    }
+
     // Decode all audio parts into a single buffer.
     onProgress(0.1, 'Decoding audio…');
     let audioBuffer: AudioBuffer | null = null;
@@ -1909,6 +1928,57 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return n;
   }, [fetchStockFor, rebuildWith, addLog]);
 
+  // ─── Transcribe for captions only ─────────────────────────
+  // Uses the same engines in the same order as Process (offline engine → Groq
+  // if chosen → in-browser), but only stores the words: no re-alignment, no
+  // timeline rebuild, so your segments and image timing stay untouched.
+  const [captionJob, setCaptionJob] = useState<{ message: string; progress: number } | null>(null);
+  const transcribeForCaptions = useCallback(async (): Promise<boolean> => {
+    const cur = latestRef.current;
+    if (!cur) return false;
+    cancelTranscribeRef.current = false;
+    setCaptionJob({ message: 'Loading audio…', progress: 0 });
+    try {
+      const audioBlobs = await resolveAllAudioBlobs(cur);
+      if (!audioBlobs.length) throw new Error('no voiceover audio found in this project');
+      let durations = cur.audioPartDurations;
+      if (!durations?.length || durations.length !== audioBlobs.length) durations = (await decodeAudioParts(audioBlobs)).durations;
+      const offsets = buildPartOffsets(durations);
+      const onPart = (part: number, total: number, fraction: number) =>
+        setCaptionJob({ message: `Transcribing for captions — part ${part + 1}/${total}, ${Math.round(fraction * 100)}%`, progress: (part + fraction) / total });
+      const useOnline = settings?.transcriptionMode === 'online' && !!settings?.groqApiKey && onlineAvailable();
+      let words: TranscriptWord[] | null = null;
+      if (useOnline) {
+        words = await transcribeOnline(audioBlobs, offsets, settings!.groqApiKey!, onPart, () => cancelTranscribeRef.current);
+      } else {
+        if (await nativeAvailable()) {
+          try {
+            words = await transcribeNative(audioBlobs, offsets, onPart, () => cancelTranscribeRef.current,
+              (engine, failed) => { addLog(`Captions: offline engine ${engine} build.`); for (const f of failed) addLog(`Engine build skipped — ${f}`, 'warn'); });
+          } catch (e: any) {
+            if (e?.name === 'TranscriptionCancelled') throw e;
+            addLog(`Fast offline engine failed (${e.message}); using the in-browser engine (slower).`, 'warn');
+          }
+        }
+        if (!words) {
+          words = await transcribeAudioParts(audioBlobs, offsets, (p) => setCaptionJob({ message: `Loading speech model… ${Math.round(p.progress)}%`, progress: 0 }),
+            onPart, () => cancelTranscribeRef.current);
+        }
+      }
+      if (!words.length) throw new Error('no speech was recognised');
+      const now = latestRef.current!;
+      await updateProject({ transcript: words, captions: { ...(now.captions || { styleId: 'karaoke', animate: true }), enabled: true } as any });
+      addLog(`Captions ready: ${words.length} words from your voiceover (segments and timing unchanged).`);
+      return true;
+    } catch (e: any) {
+      console.warn('transcribeForCaptions', e);
+      addLog(e?.name === 'TranscriptionCancelled' ? 'Caption transcription stopped.' : `Could not transcribe for captions: ${e.message}`, 'warn');
+      return false;
+    } finally {
+      setCaptionJob(null);
+    }
+  }, [resolveAllAudioBlobs, settings, addLog, updateProject]);
+
   /** Re-scan the media folders now (with fresh permission from this click) and report. */
   const rescanMedia = useCallback(async (): Promise<ScanReport | null> => {
     const cur = latestRef.current;
@@ -1934,6 +2004,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     closeProject,
     removeProject,
     skipTranscription,
+    transcribeForCaptions,
+    captionJob,
     updateProject,
     updateSegments,
     retimeSegments,

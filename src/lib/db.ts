@@ -118,6 +118,8 @@ function collectBlobIds(project: any): string[] {
     project.clips.forEach((c: any) => c.media?.blobId && ids.push(c.media.blobId));
   }
   if (project.audioMix?.musicBlobId) ids.push(project.audioMix.musicBlobId);
+  // pictures uploaded into template photo slots ("blob:<id>")
+  project.templateInstances?.forEach((t: any) => t.images?.forEach((r: string) => r && r.startsWith('blob:') && ids.push(r.slice(5))));
   return ids;
 }
 

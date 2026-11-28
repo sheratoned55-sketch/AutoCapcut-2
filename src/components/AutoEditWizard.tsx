@@ -143,7 +143,8 @@ export function AutoEditWizard({ onClose, initialRecipe }: { onClose: () => void
             </div>
           </div>
           <Select label="Video template style (animation & story)" value={pack} onChange={(v) => { setPack(v); const vs = VIDEO_STYLES.find((x) => x.id === v); if (vs) { setStyle(vs.look); setCapStyle(vs.caption); } }}
-            options={VIDEO_STYLES.map((v) => ({ value: v.id, label: `${v.name} — ${v.desc}` }))} />
+            options={[...VIDEO_STYLES].sort((a, b) => (a.group || '').localeCompare(b.group || '')).map((v) => ({ value: v.id, label: `${v.group} · ${v.name}` }))} />
+          <p className="text-2xs text-ink-400 -mt-2">{VIDEO_STYLES.length} editing styles · {VIDEO_STYLES.find((v) => v.id === pack)?.desc}</p>
           <Toggle checked={capOn} onChange={setCapOn} label="Captions" hint="From your voiceover's word timings" />
           {capOn && <Select label="Caption style" value={capStyle} onChange={setCapStyle} options={[...CAPTION_STYLES, ...(store.settings?.captionPresets || [])].map((c) => ({ value: c.id, label: c.name }))} />}
           {recipes.length > 0 && (

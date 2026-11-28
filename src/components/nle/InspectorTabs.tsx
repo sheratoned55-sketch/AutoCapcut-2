@@ -136,7 +136,7 @@ export function AudioTab() {
   const sfxOpts = SFX_LIBRARY.map((s) => ({ value: s.id as string, label: `${s.cat} · ${s.name}` }));
   const soundCount = useMemo(() => (m.sfx.smart ? composeProject(project, store.settings?.captionPresets || []).sfx.length : 0),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [m.sfx.smart, m.sfx.flavor, project.templateInstances, project.transitions, project.autoAnimation, project.clips, project.audioMix?.sfxEvents]);
+    [m.sfx.smart, m.sfx.flavor, m.sfx.everyCut, m.sfx.templateText, m.sfx.keywordDensity, project.transcript, project.templateInstances, project.transitions, project.autoAnimation, project.clips, project.audioMix?.sfxEvents]);
 
   return (
     <div>
@@ -179,6 +179,10 @@ export function AudioTab() {
         {m.sfx.smart && (
           <>
             <Select label="Sound flavour" value={m.sfx.flavor || flavorForPack(project.autoAnimation?.pack)} onChange={(v) => setSfx({ flavor: v })} options={SOUND_FLAVORS.map((f) => ({ value: f.id, label: f.name }))} />
+            <Toggle checked={m.sfx.everyCut !== false} onChange={(v) => setSfx({ everyCut: v })} label="Sound on every image change" hint="Whoosh / swipe / hit on each new image, even without a transition" />
+            <Toggle checked={m.sfx.templateText !== false} onChange={(v) => setSfx({ templateText: v })} label="Sound when template text appears" hint="Soft pops on keywords and numbers as titles, labels and photo templates animate in" />
+            <Select label="Caption keyword pops" value={m.sfx.keywordDensity || 'some'} onChange={(v) => setSfx({ keywordDensity: v as any })}
+              options={[{ value: 'off', label: 'Off' }, { value: 'some', label: 'Some (every few seconds)' }, { value: 'many', label: 'Many (most keywords)' }]} />
             <p className="text-2xs text-emerald-400">{soundCount} sounds placed on the timeline (pink diamonds on the SFX track). Change a template's sound in its editor.</p>
           </>
         )}

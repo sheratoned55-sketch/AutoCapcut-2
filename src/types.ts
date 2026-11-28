@@ -234,6 +234,8 @@ export interface TemplateInstance {
   auto?: boolean;
   /** sound for this template: 'auto' (matching, default), 'none', or a sound id */
   sfx?: string;
+  /** images for the photo slots: a media id from the project, or 'blob:<id>' for an uploaded picture; '' = automatic */
+  images?: string[];
 }
 
 export type GradePresetId = 'none' | 'teal-orange' | 'vintage-film' | 'dark-moody' | 'golden-hour' | 'bw-archive' | 'sepia-1900' | 'cold-archive' | 'faded-70s';
@@ -296,7 +298,9 @@ export interface AutoAnimationSettings {
   transitionSet?: string[];
 }
 
-export type MotionStyleId = 'documentary' | 'storytelling' | 'cinematic' | 'viral' | 'handheld' | 'slideshow' | 'news' | 'dreamy' | 'trailer' | 'explainer';
+export type MotionStyleId = 'documentary' | 'storytelling' | 'cinematic' | 'viral' | 'handheld' | 'slideshow' | 'news' | 'dreamy' | 'trailer' | 'explainer'
+  | 'velocity' | 'beat-pulse' | 'parallax' | 'orbit' | 'tilt-up' | 'tilt-down' | 'snap-zoom' | 'diagonal-drift' | 'vertigo'
+  | 'elastic' | 'impact-shake' | 'slow-reveal' | 'spiral' | 'push-pull' | 'float-up' | 'whip-settle';
 
 export interface AudioMixSettings {
   /** voice gain multiplier (mirrors videoExport.audioVolume) */
@@ -315,6 +319,12 @@ export interface AudioMixSettings {
     smart?: boolean;
     /** sound flavour for auto sound design (lib/sounddesign.ts) */
     flavor?: string;
+    /** auto sound design: a sound on EVERY image change, also plain cuts (default on) */
+    everyCut?: boolean;
+    /** keyword pops from your captions: off / some (≥4 s apart) / many (≥1.5 s apart) */
+    keywordDensity?: 'off' | 'some' | 'many';
+    /** sounds when template text and keywords appear (default on) */
+    templateText?: boolean;
   };
   /** SFX placed by hand on the SFX track (source seconds) */
   sfxEvents?: { id: string; time: number; kind: string }[];

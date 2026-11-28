@@ -77,7 +77,26 @@ export function CaptionsTab() {
       <Section title="Captions">
         <Toggle checked={c.enabled} onChange={(v) => set({ enabled: v })} label="Show captions" hint="Burned into the export; built from your transcript's own word timings" />
         <Toggle checked={c.animate !== false} onChange={(v) => set({ animate: v })} label="Animate captions" />
-        {noWords && <p className="text-2xs text-amber-400">No word timings yet (Process first). Captions fall back to segment text.</p>}
+        {noWords && (
+          <div data-qa="cap-nowords" className="rounded border border-amber-500/40 bg-amber-500/10 p-2 space-y-1.5">
+            <p className="text-2xs text-amber-200">
+              {lines.length
+                ? 'No word timings from your voiceover yet — captions use the script text spread evenly. Transcribe for exact word-by-word timing:'
+                : 'No captions: transcription was skipped or failed, and there is no script text. Transcribe your voiceover to create them:'}
+            </p>
+            {store.captionJob ? (
+              <div className="space-y-1">
+                <p className="text-2xs text-ink-200">{store.captionJob.message}</p>
+                <div className="h-1 rounded bg-ink-700 overflow-hidden"><div className="h-full bg-accent" style={{ width: `${Math.round(store.captionJob.progress * 100)}%` }} /></div>
+                <Btn size="sm" onClick={store.skipTranscription}>Stop</Btn>
+              </div>
+            ) : (
+              <span data-qa="cap-transcribe"><Btn size="sm" variant="primary" onClick={() => store.transcribeForCaptions()}>Transcribe for captions</Btn></span>
+            )}
+            <p className="text-2xs text-ink-400">Only adds words for captions — your segments, images and timing stay exactly as they are.</p>
+          </div>
+        )}
+        {!c.enabled && lines.length > 0 && <p className="text-2xs text-amber-300">Captions are ready but switched off — turn on “Show captions”.</p>}
         <div className="flex gap-1.5">
           <Btn size="sm" variant="subtle" onClick={exportSrt} disabled={!lines.length}><Download size={12} /> Export SRT</Btn>
           <span className="text-2xs text-ink-400 self-center">{lines.length} lines</span>

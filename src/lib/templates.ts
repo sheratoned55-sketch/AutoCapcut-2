@@ -3,6 +3,7 @@
 import { Easing, TemplateInstance } from '../types';
 import type { DrawSource } from './render';
 import { TEMPLATES2 } from './templates2';
+import { TEMPLATES3 } from './templates3';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -16,6 +17,8 @@ export interface TemplateDrawArgs {
   t: number; dur: number;
   tx: Record<string, string>;
   curr: DrawSource | null; next: DrawSource | null;
+  /** images for the template's photo slots (user-picked, else the images under/after it) */
+  photos?: (DrawSource | null)[];
 }
 
 export interface TemplateDef {
@@ -26,6 +29,8 @@ export interface TemplateDef {
   fields: TemplateField[];
   /** true when it covers the whole frame (preview tiles use a dim backdrop) */
   fullFrame?: boolean;
+  /** number of image slots the user can fill (Template tab → Images) */
+  photos?: number;
   draw: (a: TemplateDrawArgs) => void;
 }
 
@@ -139,7 +144,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'split-compare', name: 'Split Compare', group: 'Base', defaultDuration: 5, fullFrame: true,
+    id: 'split-compare', name: 'Split Compare', group: 'Base', photos: 2, defaultDuration: 5, fullFrame: true,
     fields: [{ key: 'left', label: 'Left label', def: 'THEN' }, { key: 'right', label: 'Right label', def: 'NOW' }],
     draw: ({ ctx, W, H, inP, outP, tx, curr, next }) => {
       const s = Math.min(W, H);
@@ -336,7 +341,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'photo-stack', name: 'Photo Stack Reveal', group: 'New', defaultDuration: 5, fullFrame: true,
+    id: 'photo-stack', name: 'Photo Stack Reveal', group: 'New', photos: 3, defaultDuration: 5, fullFrame: true,
     fields: [{ key: 'caption', label: 'Caption', def: 'Family archive, 1961' }],
     draw: ({ ctx, W, H, outP, t, dur, tx, curr, next }) => {
       const s = Math.min(W, H);
@@ -364,7 +369,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'before-after', name: 'Before/After Slider', group: 'New', defaultDuration: 5, fullFrame: true,
+    id: 'before-after', name: 'Before/After Slider', group: 'New', photos: 2, defaultDuration: 5, fullFrame: true,
     fields: [{ key: 'before', label: 'Before', def: 'BEFORE' }, { key: 'after', label: 'After', def: 'AFTER' }],
     draw: ({ ctx, W, H, outP, p, tx, curr, next }) => {
       const s = Math.min(W, H);
@@ -435,7 +440,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'ken-burns', name: 'Ken Burns', group: 'New', defaultDuration: 6, fullFrame: true,
+    id: 'ken-burns', name: 'Ken Burns', group: 'New', photos: 1, defaultDuration: 6, fullFrame: true,
     fields: [{ key: 'caption', label: 'Caption (optional)', def: '' }, { key: 'dir', label: 'Direction (in / out / left / right)', def: 'in' }],
     draw: ({ ctx, W, H, outP, p, tx, curr }) => {
       const s = Math.min(W, H);
@@ -455,7 +460,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'reveal-card', name: 'Reveal Card', group: 'New', defaultDuration: 5,
+    id: 'reveal-card', name: 'Reveal Card', group: 'New', photos: 1, defaultDuration: 5,
     fields: [{ key: 'title', label: 'Title', def: 'THE SUSPECT' }, { key: 'body', label: 'Details', def: 'Age 34 · Former bank clerk · Last seen in Paris', multiline: true }],
     draw: ({ ctx, W, H, inP, outP, tx }) => {
       const s = Math.min(W, H);
@@ -475,7 +480,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'vs-card', name: 'VS Comparison Card', group: 'New', defaultDuration: 5, fullFrame: true,
+    id: 'vs-card', name: 'VS Comparison Card', group: 'New', photos: 2, defaultDuration: 5, fullFrame: true,
     fields: [{ key: 'left', label: 'Left name', def: 'ROME' }, { key: 'right', label: 'Right name', def: 'CARTHAGE' }],
     draw: ({ ctx, W, H, inP, outP, tx, curr, next }) => {
       const s = Math.min(W, H);
@@ -702,13 +707,13 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'triptych', name: 'Split Screen ×3', group: 'Motion', defaultDuration: 5, fullFrame: true,
+    id: 'triptych', name: 'Split Screen ×3', group: 'Motion', photos: 3, defaultDuration: 5, fullFrame: true,
     fields: [{ key: 'title', label: 'Title (optional)', def: '' }],
-    draw: ({ ctx, W, H, outP, t, tx, curr, next }) => {
+    draw: ({ ctx, W, H, outP, t, tx, curr, next, photos }) => {
       const s = Math.min(W, H);
       ctx.save(); ctx.globalAlpha = outP;
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-      const srcs = [curr, next || curr, curr];
+      const srcs = [curr, next || curr, photos?.[2] ?? curr];
       const pw = W / 3;
       srcs.forEach((src, i) => {
         const p = EASINGS.easeOut(clamp01((t - i * 0.25) / 0.6));
@@ -743,7 +748,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'polaroid-pin', name: 'Pinned Polaroid', group: 'Motion', defaultDuration: 4.5,
+    id: 'polaroid-pin', name: 'Pinned Polaroid', group: 'Motion', photos: 1, defaultDuration: 4.5,
     fields: [{ key: 'caption', label: 'Caption', def: 'Last known photo · 1987' }],
     draw: ({ ctx, W, H, outP, t, tx, curr }) => {
       const s = Math.min(W, H);
@@ -833,7 +838,7 @@ const T: TemplateDef[] = [
   },
 ];
 
-T.push(...TEMPLATES2);
+T.push(...TEMPLATES2, ...TEMPLATES3);
 const BY_ID = new Map(T.map((d) => [d.id, d]));
 export const TEMPLATES = T;
 export const templateDef = (id: string) => BY_ID.get(id);
@@ -846,7 +851,7 @@ export function newTemplateInstance(templateId: string, start: number): Template
 }
 
 /** Draw one template instance at timeline time `time` (no-op when inactive). */
-export function drawTemplate(ctx: Ctx2D, inst: TemplateInstance, time: number, W: number, H: number, curr: DrawSource | null, next: DrawSource | null): void {
+export function drawTemplate(ctx: Ctx2D, inst: TemplateInstance, time: number, W: number, H: number, curr: DrawSource | null, next: DrawSource | null, photos?: (DrawSource | null)[]): void {
   const d = BY_ID.get(inst.templateId);
   if (!d) return;
   const t = time - inst.start;
@@ -859,7 +864,9 @@ export function drawTemplate(ctx: Ctx2D, inst: TemplateInstance, time: number, W
   d.fields.forEach((f) => { tx[f.key] = inst.texts?.[f.key] ?? f.def; });
   ctx.save();
   try {
-    d.draw({ ctx, W, H, inP, outP, p: clamp01((t * spd) / inst.duration), t: t * spd, dur: inst.duration, tx, curr, next });
+    // user-picked images replace the defaults (image under the template / the next one)
+    const c0 = photos?.[0] ?? curr, c1 = photos?.[1] ?? next;
+    d.draw({ ctx, W, H, inP, outP, p: clamp01((t * spd) / inst.duration), t: t * spd, dur: inst.duration, tx, curr: c0, next: c1, photos });
   } finally {
     ctx.restore();
   }

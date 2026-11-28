@@ -126,12 +126,48 @@ export const SFX_LIBRARY = [
   { id: 'paper', name: 'Paper Rustle', cat: 'Foley' },
   { id: 'page-turn', name: 'Page Turn', cat: 'Foley' },
   { id: 'marker', name: 'Marker Scribble', cat: 'Foley' },
+  // ── v2.4: 28 more, studio-style layered synthesis ──
+  { id: 'whoosh-soft', name: 'Soft Whoosh (subtle cut)', cat: 'Transitions' },
+  { id: 'whoosh-heavy', name: 'Heavy Cinematic Whoosh', cat: 'Transitions' },
+  { id: 'swipe', name: 'Quick Swipe', cat: 'Transitions' },
+  { id: 'zoom-whoosh', name: 'Zoom Whoosh (doppler)', cat: 'Transitions' },
+  { id: 'reverse-cymbal', name: 'Reverse Cymbal', cat: 'Transitions' },
+  { id: 'transition-hit', name: 'Whoosh + Hit', cat: 'Transitions' },
+  { id: 'tape-stop', name: 'Tape Stop', cat: 'Transitions' },
+  { id: 'braam', name: 'Trailer Braam', cat: 'Impacts' },
+  { id: 'sub-drop', name: 'Sub Drop', cat: 'Impacts' },
+  { id: 'cinematic-hit', name: 'Cinematic Hit (layered)', cat: 'Impacts' },
+  { id: 'metal-hit', name: 'Metal Hit', cat: 'Impacts' },
+  { id: 'slam', name: 'Text Slam', cat: 'Impacts' },
+  { id: 'thud', name: 'Low Thud', cat: 'Impacts' },
+  { id: 'riser-short', name: 'Short Riser', cat: 'Tension' },
+  { id: 'tension-strings', name: 'Tension Strings', cat: 'Tension' },
+  { id: 'ghost-whisper', name: 'Ghost Whisper', cat: 'Tension' },
+  { id: 'radio-static', name: 'Radio Static', cat: 'Tension' },
+  { id: 'text-pop', name: 'Text Pop (soft)', cat: 'Text & UI' },
+  { id: 'type-click', name: 'Type Click', cat: 'Text & UI' },
+  { id: 'blip', name: 'UI Blip', cat: 'Text & UI' },
+  { id: 'notification', name: 'Notification', cat: 'Text & UI' },
+  { id: 'chime', name: 'Bright Chime', cat: 'Text & UI' },
+  { id: 'magic', name: 'Magic Shimmer', cat: 'Text & UI' },
+  { id: 'camera-flash', name: 'Camera Flash', cat: 'Foley' },
+  { id: 'mouse-click', name: 'Mouse Click', cat: 'Foley' },
+  { id: 'film-projector', name: 'Film Projector', cat: 'Foley' },
+  { id: 'water-drop', name: 'Water Drop', cat: 'Foley' },
+  { id: 'paper-slide', name: 'Paper Slide', cat: 'Foley' },
 ] as const;
 export const SFX_CATEGORIES = ['Transitions', 'Impacts', 'Tension', 'Text & UI', 'Foley'] as const;
 /** Seconds of pre-roll so the sound's peak lands on the event. */
-export const SFX_LEAD: Record<string, number> = { whoosh: 0.18, 'swoosh-fast': 0.12, 'swoosh-up': 0.3, wind: 0.6, swell: 1.4, riser: 2.3, 'tension-drone': 0.2 };
+export const SFX_LEAD: Record<string, number> = {
+  whoosh: 0.18, 'swoosh-fast': 0.12, 'swoosh-up': 0.3, wind: 0.6, swell: 1.4, riser: 2.3, 'tension-drone': 0.2,
+  'whoosh-soft': 0.2, 'whoosh-heavy': 0.55, swipe: 0.1, 'zoom-whoosh': 0.42, 'reverse-cymbal': 1.15, 'transition-hit': 0.34, 'riser-short': 0.95, 'camera-flash': 0.3,
+};
 /** Relative loudness so every sound sits right under the voice. */
-const SFX_GAIN: Record<string, number> = { 'tension-drone': 0.5, wind: 0.6, thunder: 0.8, heartbeat: 0.9, keyboard: 0.7, 'clock-tick': 0.7, sparkle: 0.7, marker: 0.6, beep: 0.5, click: 0.8 };
+const SFX_GAIN: Record<string, number> = {
+  'tension-drone': 0.5, wind: 0.6, thunder: 0.8, heartbeat: 0.9, keyboard: 0.7, 'clock-tick': 0.7, sparkle: 0.7, marker: 0.6, beep: 0.5, click: 0.8,
+  'whoosh-soft': 0.55, 'ghost-whisper': 0.5, 'radio-static': 0.4, 'film-projector': 0.45, 'tension-strings': 0.5, 'type-click': 0.5, 'text-pop': 0.65,
+  'mouse-click': 0.6, blip: 0.55, notification: 0.6, 'water-drop': 0.7, 'paper-slide': 0.6,
+};
 export type SfxKind = (typeof SFX_LIBRARY)[number]['id'];
 
 const sfxCache = new Map<string, Float32Array>();
@@ -148,6 +184,22 @@ export function synthSfx(kind: SfxKind | string, sr: number): Float32Array {
   if (peak > 0) for (let i = 0; i < out.length; i++) out[i] *= target / peak;
   sfxCache.set(key, out);
   return out;
+}
+
+/** RBJ biquad (lp / hp / bp) with per-call coefficient updates — used for swept, studio-like noise. */
+function biquad(sr: number) {
+  let b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  return {
+    set(type: 'lp' | 'hp' | 'bp', f: number, q: number) {
+      const w = (2 * Math.PI * Math.min(f, sr * 0.45)) / sr, cs = Math.cos(w), al = Math.sin(w) / (2 * q), a0 = 1 + al;
+      if (type === 'lp') { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = (1 - cs) / 2; }
+      else if (type === 'hp') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = (1 + cs) / 2; }
+      else { b0 = al; b1 = 0; b2 = -al; }
+      a1 = -2 * cs; a2 = 1 - al;
+      b0 /= a0; b1 /= a0; b2 /= a0; a1 /= a0; a2 /= a0;
+    },
+    run(x: number) { const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; },
+  };
 }
 
 function synth(kind: string, sr: number): Float32Array {
@@ -396,6 +448,182 @@ function synth(kind: string, sr: number): Float32Array {
         const v = Math.sin(TAU * 55 * t) + Math.sin(TAU * 58.3 * t) * 0.8 + Math.sin(TAU * 82.4 * t + Math.sin(t)) * 0.5 + lp * 3;
         out[i] = v * Math.sin(Math.PI * p) ** 0.8 * 0.5;
       }
+      return out;
+    }
+    // ── v2.4 sounds ──
+    case 'whoosh-soft': case 'whoosh-heavy': case 'swipe': case 'zoom-whoosh': case 'reverse-cymbal': case 'transition-hit': {
+      const len = kind === 'whoosh-heavy' ? 1.1 : kind === 'swipe' ? 0.26 : kind === 'zoom-whoosh' ? 0.8 : kind === 'reverse-cymbal' ? 1.25 : kind === 'transition-hit' ? 1.4 : 0.5;
+      const out = buf(len);
+      const bp = biquad(sr), hp = biquad(sr);
+      let ph = 0, sub = 0;
+      const peak = (SFX_LEAD[kind] ?? len / 2) / len;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr, p = i / out.length;
+        const rise = p < peak ? Math.pow(p / peak, 2) : Math.exp(-(p - peak) * (kind === 'reverse-cymbal' ? 60 : kind === 'transition-hit' ? 6 : 9));
+        let n = r() * 2 - 1, v = 0;
+        if (kind === 'reverse-cymbal') {
+          if (i % 32 === 0) hp.set('hp', 5000, 0.7);
+          v = hp.run(n) * (p < peak ? Math.pow(p / peak, 3) : Math.exp(-(p - peak) * 80));
+        } else {
+          const sweep = kind === 'whoosh-soft' ? 500 + 2200 * Math.sin(Math.PI * Math.min(1, p / (peak * 2))) : kind === 'swipe' ? 1800 + 7000 * p : kind === 'zoom-whoosh' ? 300 + 4200 * Math.sin(Math.PI * Math.min(1, p / (peak * 2))) : 200 + 3200 * Math.sin(Math.PI * Math.min(1, p / (peak * 2)));
+          if (i % 32 === 0) bp.set('bp', sweep, kind === 'swipe' ? 1.4 : 0.9);
+          v = bp.run(n) * 2.2 * rise;
+          if (kind === 'zoom-whoosh') { ph += (TAU * (900 - 700 * p)) / sr; v += Math.sin(ph) * 0.18 * rise; }
+          if (kind === 'whoosh-heavy' || kind === 'transition-hit') { sub += (TAU * 48) / sr; v += Math.sin(sub) * 0.5 * rise; }
+        }
+        if (kind === 'transition-hit' && t >= SFX_LEAD['transition-hit']) {
+          const tt = t - SFX_LEAD['transition-hit'];
+          ph += (TAU * (60 * (1 + 2 * Math.exp(-tt * 20)))) / sr;
+          v += Math.tanh(Math.sin(ph) * 2.2) * Math.exp(-tt * 3.2) + n * Math.exp(-tt * 40) * 0.5;
+        }
+        out[i] = v;
+      }
+      return out;
+    }
+    case 'tape-stop': {
+      const out = buf(0.85);
+      let ph = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr, p = t / 0.85, sp = Math.pow(1 - p, 2);
+        ph += (TAU * 220 * sp) / sr;
+        const saw = ((ph / TAU) % 1) * 2 - 1;
+        out[i] = (saw * 0.5 + Math.sin(ph * 0.5) * 0.5) * sp * Math.min(1, t / 0.01);
+      }
+      return out;
+    }
+    case 'braam': {
+      const out = buf(2.4);
+      const lp = biquad(sr);
+      const ph = [0, 0, 0, 0];
+      const fr = [55, 55.4, 110.3, 82.5];
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        let v = 0;
+        fr.forEach((f, k) => { ph[k] += (TAU * f) / sr; v += (((ph[k] / TAU) % 1) * 2 - 1) * (k === 2 ? 0.5 : 1); });
+        if (i % 64 === 0) lp.set('lp', 300 + 1800 * Math.exp(-t * 1.4), 1.2);
+        const env = Math.min(1, t / 0.04) * Math.exp(-t * 0.9);
+        out[i] = Math.tanh(lp.run(v) * 1.8) * env;
+      }
+      return out;
+    }
+    case 'sub-drop': {
+      const out = buf(1.8);
+      let ph = 0;
+      for (let i = 0; i < out.length; i++) { const t = i / sr; ph += (TAU * (30 + 70 * Math.exp(-t * 2.4))) / sr; out[i] = Math.sin(ph) * Math.min(1, t / 0.01) * Math.exp(-t * 1.3); }
+      return out;
+    }
+    case 'cinematic-hit': case 'metal-hit': case 'slam': case 'thud': {
+      const len = kind === 'cinematic-hit' ? 2.4 : kind === 'metal-hit' ? 1.6 : kind === 'slam' ? 0.7 : 0.4;
+      const out = buf(len);
+      const partials = kind === 'metal-hit' || kind === 'cinematic-hit' ? [523, 1187, 1913, 2771, 3907] : [];
+      const lp = biquad(sr); lp.set('lp', kind === 'thud' ? 500 : 2500, 0.8);
+      let ph = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        const f0 = kind === 'thud' ? 70 : kind === 'slam' ? 75 : 50;
+        ph += (TAU * f0 * (1 + 2.2 * Math.exp(-t * 25))) / sr;
+        let v = Math.sin(ph) * Math.exp(-t * (kind === 'thud' ? 11 : kind === 'slam' ? 7 : 1.6)) * (kind === 'metal-hit' ? 0.3 : 1);
+        v += lp.run(r() * 2 - 1) * Math.exp(-t * (kind === 'slam' ? 25 : 14)) * (kind === 'thud' ? 0.4 : 0.9);
+        partials.forEach((f, k) => { v += Math.sin(TAU * f * t + k) * Math.exp(-t * (2.2 + k * 0.9)) * (kind === 'metal-hit' ? 0.35 : 0.12); });
+        out[i] = Math.tanh(v * 1.5);
+      }
+      return out;
+    }
+    case 'riser-short': {
+      const out = buf(1.0);
+      const bp = biquad(sr); let ph = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr, p = t;
+        if (i % 32 === 0) bp.set('bp', 400 + 6000 * p * p, 1.1);
+        ph += (TAU * (300 + 1500 * p * p)) / sr;
+        out[i] = (bp.run(r() * 2 - 1) * 1.8 + Math.sin(ph) * 0.2) * Math.pow(p, 2) * (p > 0.96 ? (1 - p) / 0.04 : 1);
+      }
+      return out;
+    }
+    case 'tension-strings': {
+      const out = buf(2.6);
+      const notes = [1244.5, 1318.5, 1396.9, 2489];
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr, p = t / 2.6;
+        let v = 0;
+        notes.forEach((f, k) => { const vib = 1 + 0.006 * Math.sin(TAU * (5.2 + k * 0.4) * t); v += Math.sin(TAU * f * vib * t) * (k === 3 ? 0.3 : 1) + Math.sin(TAU * f * 2 * vib * t) * 0.15; });
+        out[i] = v * (0.75 + 0.25 * Math.sin(TAU * 7 * t)) * Math.sin(Math.PI * p) ** 0.7 + (r() * 2 - 1) * 0.04 * Math.sin(Math.PI * p);
+      }
+      return out;
+    }
+    case 'ghost-whisper': {
+      const out = buf(1.7);
+      const f1 = biquad(sr), f2 = biquad(sr);
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr, p = t / 1.7;
+        if (i % 64 === 0) { const m = Math.sin(t * 5.3) * 0.5 + 0.5; f1.set('bp', 700 + 500 * m, 6); f2.set('bp', 1900 + 900 * (1 - m), 7); }
+        const n = r() * 2 - 1;
+        out[i] = (f1.run(n) + f2.run(n) * 0.7) * 3 * Math.sin(Math.PI * p) * (0.6 + 0.4 * Math.sin(t * 11) ** 2);
+      }
+      return out;
+    }
+    case 'radio-static': {
+      const out = buf(0.9);
+      const bp = biquad(sr); bp.set('bp', 2200, 0.6);
+      for (let i = 0; i < out.length; i++) { const t = i / sr; out[i] = (bp.run(r() * 2 - 1) * 1.5 + (r() < 0.002 ? (r() * 2 - 1) * 3 : 0)) * Math.sin(Math.PI * t / 0.9) ** 0.5 * (0.7 + 0.3 * Math.sin(t * 60)); }
+      return out;
+    }
+    case 'text-pop': case 'type-click': case 'mouse-click': case 'water-drop': {
+      const len = kind === 'water-drop' ? 0.32 : kind === 'text-pop' ? 0.09 : 0.06;
+      const out = buf(len);
+      let ph = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr, p = i / out.length;
+        if (kind === 'text-pop') { ph += (TAU * (650 - 330 * p)) / sr; out[i] = Math.sin(ph) * Math.exp(-t * 55) * Math.min(1, t / 0.002); }
+        else if (kind === 'water-drop') { ph += (TAU * (500 + 1600 * Math.pow(Math.min(1, t / 0.05), 0.6))) / sr; out[i] = Math.sin(ph) * Math.exp(-t * 16) * Math.min(1, t / 0.003); }
+        else {
+          const c = (tt: number) => (tt < 0 ? 0 : ((r() * 2 - 1) * 0.5 + Math.sin(TAU * (kind === 'type-click' ? 3600 : 2400) * tt) * 0.5) * Math.exp(-tt * 380));
+          out[i] = c(t) + (kind === 'mouse-click' ? c(t - 0.028) * 0.6 : 0);
+        }
+      }
+      return out;
+    }
+    case 'blip': case 'notification': case 'chime': case 'magic': {
+      const len = kind === 'blip' ? 0.16 : kind === 'notification' ? 0.7 : kind === 'chime' ? 1.6 : 1.3;
+      const out = buf(len);
+      const notes: [number, number][] = kind === 'blip' ? [[880, 0], [1320, 0.06]] : kind === 'notification' ? [[1318.5, 0], [1975.5, 0.12]] : kind === 'chime' ? [[1046.5, 0], [1568, 0.004]] : [[1046.5, 0], [1318.5, 0.07], [1568, 0.14], [2093, 0.21], [2637, 0.28]];
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        let v = 0;
+        for (const [f, at] of notes) {
+          if (t < at) continue;
+          const tt = t - at;
+          const decay = kind === 'blip' ? 40 : kind === 'chime' ? 2.4 : 5;
+          v += (Math.sin(TAU * f * tt) + Math.sin(TAU * f * 2.01 * tt) * 0.3 + Math.sin(TAU * f * 3.98 * tt) * 0.12) * Math.exp(-tt * decay) * Math.min(1, tt / 0.003);
+        }
+        if (kind === 'magic') v += (r() * 2 - 1) * 0.05 * Math.exp(-t * 3) * (r() < 0.05 ? 4 : 0.3);
+        out[i] = v;
+      }
+      return out;
+    }
+    case 'camera-flash': {
+      const out = buf(0.75);
+      let ph = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr;
+        const whine = t < 0.3 ? Math.sin((ph += (TAU * (2500 + 6000 * (t / 0.3))) / sr)) * 0.12 * (t / 0.3) : 0;
+        const pop = t >= 0.3 ? ((r() * 2 - 1) * Math.exp(-(t - 0.3) * 60) + Math.sin(TAU * 180 * (t - 0.3)) * Math.exp(-(t - 0.3) * 25) * 0.6) : 0;
+        out[i] = whine + pop;
+      }
+      return out;
+    }
+    case 'film-projector': {
+      const out = buf(1.6);
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sr, ph2 = (t * 24) % 1;
+        out[i] = ((r() * 2 - 1) * Math.exp(-ph2 * 40) * 0.8 + Math.sin(TAU * 50 * t) * 0.15 + (r() * 2 - 1) * 0.05) * Math.sin(Math.PI * t / 1.6) ** 0.3;
+      }
+      return out;
+    }
+    case 'paper-slide': {
+      const out = buf(0.55);
+      const lp = biquad(sr);
+      for (let i = 0; i < out.length; i++) { const p = i / out.length; if (i % 32 === 0) lp.set('bp', 1500 + 2500 * p, 0.7); out[i] = lp.run(r() * 2 - 1) * 2 * Math.sin(Math.PI * p) ** 1.5; }
       return out;
     }
     case 'swoosh-fast': case 'whoosh':
