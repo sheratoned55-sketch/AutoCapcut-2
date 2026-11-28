@@ -113,8 +113,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.3.0 (latest)
+          name: AutoCapcut for Windows v2.3.1 (latest)
           body: |
+            **v2.3.1 — your pictures always show up:** pick image/video files directly (the Windows folder window hides files — that's normal), see thumbnails of what was found right away, and images without numbers in their names (e.g. “ChatGPT Image….png”) are used in file-name order instead of being skipped.
+
             **v2.3.0 — transcription fixed (no more stuck at 0%), any image/video format (HEIC, TIFF, AVI, MKV, HEVC…), drag-and-drop replace/add, 102 templates and 30 video editing styles.**
 
             **v2.2.1 — images are detected reliably:** more file-name styles (Scene 2.png, image_03.jpg, 4 (1).jpg…), .jfif images, subfolders, images+videos in one folder, and a report listing any skipped file and why.
@@ -131,13 +133,13 @@ jobs:
 
             - **New pro editor:** media bin, program monitor, inspector (Script · Template · Captions · Animation · Color · Audio · Export) and a multi-track timeline (video, templates, captions, voiceover, music, SFX). Undo/redo, autosave, English/Urdu labels.
             - **One-Click Auto Edit:** drop your voiceover → transcribe → free stock images per segment (Pexels / Pixabay with your free keys, Wikimedia Commons, Openverse) with source + licence badges → timeline → style. Segments with no result extend the previous image.
-            - **32 animation templates**, **21 caption styles** (custom styles, presets, find & replace, SRT), **auto Ken Burns + punch-ins + transitions**, **colour grades, grain, vignette**.
+            - **102 animation templates**, **30 video editing styles**, **21 caption styles** (custom styles, presets, find & replace, SRT), **auto Ken Burns + punch-ins + transitions**, **colour grades, grain, vignette**.
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.3.0`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.3.1`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.3.0.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.3.0.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.3.1.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.3.1.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false

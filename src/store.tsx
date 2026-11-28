@@ -11,6 +11,7 @@ import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal } from './lib
 import { catalogFor } from './lib/animations';
 import { composeProject, buildRenderCtx } from './lib/compose';
 import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUDIO_MIX } from './lib/audiomix';
+import { placeUnnumbered } from './lib/mediaorder';
 import { segmentsFromTranscript, segmentsFromTranscriptN, generateVisualBlob, pickDesign, keywordsFor, VISUAL_DESIGNS, VisualDesignId } from './lib/visuals';
 import { searchStock, downloadStock, toMediaSource, queriesFor, StockResult } from './lib/stock';
 import { videoStyle, buildAutoTemplates } from './lib/videostyles';
@@ -385,6 +386,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // ─── Scan media folders ──────────────────────────────────
   const [scanReport, setScanReport] = useState<ScanReport | null>(null);
+  // A report belongs to one project — don't show the last project's report on the next one.
+  const scanFor = currentProject?.id;
+  useEffect(() => { setScanReport(null); }, [scanFor]);
   /**
    * Make sure a picked file is usable: videos are probed (e.g. HEVC/H.265 that
    * this PC can't decode) and anything undecodable is converted once and
@@ -405,6 +409,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (kind === 'video') duration = (await probeVideo(conv)).duration;
     return { file: conv, kind, blobId: cacheKey, converted: fresh, duration };
   }, [addLog]);
+  /** Move the names placed by placeUnnumbered from "unnumbered" to "ordered" and count them. */
+  const noteOrdered = (report: ScanReport, items: MediaItem[], placed: string[]) => {
+    if (!placed.length) return;
+    report.ordered = [...(report.ordered || []), ...placed];
+    const done = new Set(items.filter((it) => it.unnumbered && it.segment > 0).map((it) => it.handlePath || it.name));
+    report.unnumbered = report.unnumbered.filter((p) => !done.has(p) && !done.has(p.split('/').pop() || p));
+    for (const it of items) if (it.unnumbered && it.segment > 0) { if (it.kind === 'image') report.images++; else report.videos++; }
+  };
   const scanMediaFolders = useCallback(async (project: Project): Promise<MediaItem[]> => {
     // Same matching as before (file number → segment). Additions: both folders
     // accept images AND videos, subfolders are scanned, more name styles are
@@ -417,20 +429,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const convImg = !img && isConvertibleImage(base), convVid = !vid && isConvertibleVideo(base);
       if (!img && !vid && !convImg && !convVid) { if (!isAudioFile(base) && !/^(desktop\.ini|thumbs\.db)$/i.test(base)) report.unsupported.push(path); return; }
       const parsed = parseMediaName(base);
-      if (!parsed) { report.unnumbered.push(path); return; }
+      // No number in the name → still used: placed in name order into empty segments below.
+      const unnum = !parsed ? { unnumbered: true } : {};
+      const seg = parsed ? parsed.segment : 0, sub = parsed ? parsed.subIndex : 0;
       let file = await getFile();
       const prep = await prepareMedia(file, (img || convImg) ? 'image' : 'video', `conv:${project.id}:${path}:${file.size}:${file.lastModified}`, !!(convImg || convVid));
       if (!prep) { report.convertFailed!.push(path); return; }
+      if (!parsed) report.unnumbered.push(path);
       if (prep.converted) report.converted!.push(path);
       file = prep.file;
       img = prep.kind === 'image'; vid = !img;
       const over = prep.blobId ? { blobId: prep.blobId } : {};
       if (img) {
-        items.push({ id: genId(), kind: 'image', name: base, segment: parsed.segment, subIndex: parsed.subIndex, size: file.size, ...extra, ...over });
-        report.images++;
+        items.push({ id: genId(), kind: 'image', name: base, segment: seg, subIndex: sub, size: file.size, ...extra, ...over, ...unnum });
+        if (parsed) report.images++;
       } else {
-        items.push({ id: genId(), kind: 'video', name: base, segment: parsed.segment, subIndex: parsed.subIndex, size: file.size, duration: prep.duration, ...extra, ...over });
-        report.videos++;
+        items.push({ id: genId(), kind: 'video', name: base, segment: seg, subIndex: sub, size: file.size, duration: prep.duration, ...extra, ...over, ...unnum });
+        if (parsed) report.videos++;
       }
     };
 
@@ -456,16 +471,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     if (project.segments.length) {
       const have = new Set(project.segments.map((sg) => sg.index));
-      for (const it of items) if (!have.has(it.segment)) {
+      for (const it of items) if (!it.unnumbered && !have.has(it.segment)) {
         report.noSegment.push(it.name);
         if (it.kind === 'image') report.images--; else report.videos--;
       }
+      noteOrdered(report, items, placeUnnumbered(items, project.segments.map((sg) => sg.index)));
     }
     setScanReport(report);
     const list = (a: string[]) => a.slice(0, 8).join(', ') + (a.length > 8 ? ` … +${a.length - 8} more` : '');
     addLog(`Media scan: ${report.images} image(s), ${report.videos} video(s) matched to segments.`);
     if (report.denied.length) addLog(`Could not read folder(s): ${report.denied.join(', ')} — click Reconnect (top bar) to grant access again.`, 'warn');
-    if (report.unnumbered.length) addLog(`${report.unnumbered.length} file(s) skipped — no segment number in the name (rename like 1.jpg, 2.jpg, 3-1.jpg): ${list(report.unnumbered)}`, 'warn');
+    if (report.ordered?.length) addLog(`${report.ordered.length} file(s) without a number in the name — used in name order for the empty segments: ${list(report.ordered)}`);
+    if (report.unnumbered.length && project.segments.length) addLog(`${report.unnumbered.length} file(s) without a number were not needed (every segment already has numbered media): ${list(report.unnumbered)}`, 'warn');
     if (report.unsupported.length) addLog(`${report.unsupported.length} file(s) skipped — not a supported image/video (use JPG/PNG/WEBP or MP4/MOV/WEBM): ${list(report.unsupported)}`, 'warn');
     if (report.converted!.length) addLog(`Converted ${report.converted!.length} file(s) to a playable format: ${list(report.converted!)}`);
     if (report.convertFailed!.length) addLog(`${report.convertFailed!.length} file(s) could not be converted (damaged, or the converter is only in the desktop app): ${list(report.convertFailed!)}`, 'warn');
@@ -1708,7 +1725,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       // 2) Your own media (optional folder), scanned first so it can shape the segments.
       const own = await scanMediaFolders(cur);
-      const maxNum = own.reduce((m, it) => Math.max(m, it.segment), 0);
+      const looseCount = own.filter((it) => it.unnumbered).length;
+      let maxNum = own.reduce((m, it) => Math.max(m, it.unnumbered ? 0 : it.segment), 0);
+      // Files without numbers (e.g. "ChatGPT Image….png") each get a segment too, in name order.
+      if (looseCount) maxNum = Math.max(maxNum, new Set(own.filter((it) => !it.unnumbered).map((it) => it.segment)).size + looseCount);
       // Segments: keep a pasted script's segments. No script → one segment per
       // numbered file when you gave media (1.jpg → segment 1…), else sentence groups.
       let segs: Segment[] = cur.segments;
@@ -1722,8 +1742,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           matchedMedia: [], hasVideo: false, hasImages: false, hasMedia: false,
         }));
         addLog(maxNum >= 2
-          ? `Auto mode: ${segs.length} segments — one per numbered file (${own.length} file(s) found).`
+          ? `Auto mode: ${segs.length} segments — one per media file (${own.length} file(s) found).`
           : `Auto mode: ${segs.length} segments from the transcript.`);
+      }
+      if (looseCount && !cur.segments.length) {
+        const placed = placeUnnumbered(own, segs.map((sg) => sg.index));
+        setScanReport((r) => { if (!r) return r; const c = { ...r, unnumbered: [...r.unnumbered], ordered: [...(r.ordered || [])] }; noteOrdered(c, own, placed); return c; });
+        if (placed.length) addLog(`${placed.length} file(s) without a number in the name — used in name order: ${placed.slice(0, 8).join(', ')}${placed.length > 8 ? ' …' : ''}`);
       }
       if (own.length) {
         const bySeg = new Map<number, MediaItem[]>();

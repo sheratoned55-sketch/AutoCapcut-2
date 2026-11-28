@@ -215,13 +215,14 @@ function ScanReportBox() {
         <span className="flex-1">
           {!r ? 'Media folder not scanned yet.' : r.denied.length ? `No access to ${r.denied.join(', ')}.` : `${r.images} image${r.images === 1 ? '' : 's'}, ${r.videos} video${r.videos === 1 ? '' : 's'} found${skipped ? ` · ${skipped} skipped` : ''}.`}
         </span>
-        {r && (skipped > 0 || r.denied.length > 0 || (r.converted?.length || 0) > 0) && <button className="underline hover:text-white" onClick={() => setOpen(!open)}>{open ? 'hide' : 'why?'}</button>}
+        {r && (skipped > 0 || r.denied.length > 0 || (r.converted?.length || 0) > 0 || (r.ordered?.length || 0) > 0) && <button className="underline hover:text-white" onClick={() => setOpen(!open)}>{open ? 'hide' : 'why?'}</button>}
         <button className="underline hover:text-white disabled:opacity-50" disabled={busy} onClick={rescan}>{busy ? 'scanning…' : 'scan again'}</button>
       </div>
       {open && r && (
         <div className="mt-1.5 space-y-1.5 text-ink-200">
           {r.denied.length > 0 && <p>Click <b>Reconnect</b> in the top bar (or “scan again”) and allow access to the folder.</p>}
-          {r.unnumbered.length > 0 && <div><b>No number in the name ({r.unnumbered.length})</b> — rename like <code>1.jpg</code>, <code>2.jpg</code>, <code>3-1.jpg</code> (or “Scene 4.jpg”, “5 - title.jpg”):<div className="text-ink-400 break-all">{r.unnumbered.slice(0, 12).join(', ')}{r.unnumbered.length > 12 ? ` … +${r.unnumbered.length - 12}` : ''}</div></div>}
+          {(r.ordered?.length || 0) > 0 && <div><b>Used in name order ({r.ordered!.length})</b> — no number in the name, so they fill the empty segments in file-name order. Rename like <code>1.jpg</code>, <code>2.jpg</code> to choose exactly:<div className="text-ink-400 break-all">{r.ordered!.slice(0, 12).join(', ')}{r.ordered!.length > 12 ? ` … +${r.ordered!.length - 12}` : ''}</div></div>}
+          {r.unnumbered.length > 0 && <div><b>Not used ({r.unnumbered.length})</b> — no number in the name and every segment already has media. Rename like <code>1.jpg</code>, <code>2.jpg</code>, <code>3-1.jpg</code> to place them:<div className="text-ink-400 break-all">{r.unnumbered.slice(0, 12).join(', ')}{r.unnumbered.length > 12 ? ` … +${r.unnumbered.length - 12}` : ''}</div></div>}
           {r.unsupported.length > 0 && <div><b>Not an image/video ({r.unsupported.length})</b> — these files aren't pictures or videos:<div className="text-ink-400 break-all">{r.unsupported.slice(0, 12).join(', ')}{r.unsupported.length > 12 ? ` … +${r.unsupported.length - 12}` : ''}</div></div>}
           {(r.converted?.length || 0) > 0 && <div><b>Converted to a playable format ({r.converted!.length})</b> — e.g. HEIC, TIFF, AVI, MKV, H.265:<div className="text-ink-400 break-all">{r.converted!.slice(0, 12).join(', ')}</div></div>}
           {(r.convertFailed?.length || 0) > 0 && <div><b>Could not convert ({r.convertFailed!.length})</b> — file damaged, or open the desktop app (it has the converter):<div className="text-ink-400 break-all">{r.convertFailed!.slice(0, 12).join(', ')}</div></div>}

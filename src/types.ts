@@ -31,6 +31,8 @@ export interface MediaItem {
   handlePath?: string;
   /** which picked folder the file lives in (native mode); absent = by kind (older projects) */
   folder?: 'images' | 'videos';
+  /** the file name has no segment number → placed by name order into empty segments */
+  unnumbered?: boolean;
   blobId?: string;
   size: number;
   /** video duration in seconds */
@@ -335,6 +337,8 @@ export interface ScanReport {
   videos: number;
   /** media files whose names don't contain a usable segment number */
   unnumbered: string[];
+  /** files without a number that were used in name order (1st → first empty segment …) */
+  ordered?: string[];
   /** files that aren't supported images/videos (e.g. .heic, .txt) */
   unsupported: string[];
   /** numbered files with no matching segment (e.g. 45.jpg when the script has 40 segments) */

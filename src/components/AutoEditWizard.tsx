@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { FileAudio, Folder, X, ChevronUp, ChevronDown, Wand2, UploadCloud } from 'lucide-react';
+import { FileAudio, X, ChevronUp, ChevronDown, Wand2, UploadCloud } from 'lucide-react';
+import { MediaPicker, MediaPick } from './MediaPicker';
 import { useStore } from '../store';
 import { AudioMixSettings, CaptionSettings, FolderRefs, Project, AudioPart } from '../types';
 import { CAPTION_STYLES } from '../lib/captions';
@@ -8,7 +9,7 @@ import { isConvertibleImage, isConvertibleVideo } from '../lib/convert';
 import { DOC_STYLES, docStyle, applyDocStyle } from '../lib/docstyles';
 import { VIDEO_STYLES, applyVideoStyle } from '../lib/videostyles';
 import { DEFAULT_AUDIO_MIX } from '../lib/audiomix';
-import { genId, isAudioFile, isImageFile, isVideoFile, pickFolder, persistAudioPart, persistFolder, requestReadPermissions } from '../lib/fs';
+import { genId, isAudioFile, isImageFile, isVideoFile, persistAudioPart, persistFolder, requestReadPermissions } from '../lib/fs';
 import { Btn, Modal, Toggle, Select, pickFiles } from './ui';
 
 /** Documentary style → full setup for a new project (look + matching audio SFX). */
@@ -27,7 +28,7 @@ export function styleSetup(styleId: string, captionStyle: string, captionsOn: bo
 export function AutoEditWizard({ onClose, initialRecipe }: { onClose: () => void; initialRecipe?: string }) {
   const store = useStore();
   const [audio, setAudio] = useState<File[]>([]);
-  const [media, setMedia] = useState<{ mode: 'native' | 'fallback'; handle?: FileSystemDirectoryHandle; files?: File[]; label: string } | null>(null);
+  const [media, setMedia] = useState<MediaPick | null>(null);
   const [name, setName] = useState('');
   const [style, setStyle] = useState<string>('history-channel');
   const [pack, setPack] = useState<string>('documentary');
@@ -120,15 +121,8 @@ export function AutoEditWizard({ onClose, initialRecipe }: { onClose: () => void
             </div>
           )}
           <div>
-            <span className="nle-label">Your media (optional)</span>
-            <div className="flex items-center gap-2 mt-1.5">
-              <Btn size="sm" variant="subtle" onClick={async () => {
-                try { const r = await pickFolder(); setMedia({ ...r, label: r.handle ? `Folder: ${r.handle.name}` : `${r.files?.length || 0} file(s)` }); } catch { /* cancelled */ }
-              }}><Folder size={13} /> Choose folder</Btn>
-              {media && <span className="text-2xs text-ink-300 truncate">{media.label}</span>}
-              {media && <button onClick={() => setMedia(null)} className="text-ink-400 hover:text-red-400" aria-label="Remove media"><X size={13} /></button>}
-            </div>
-            <p className="text-2xs text-ink-400 mt-1">Numbered files go to their segment. Other segments get free stock images (Pexels, Pixabay, Wikimedia Commons, Openverse) — add your free Pexels/Pixabay keys in Settings for the best results.</p>
+            <MediaPicker title="Your images & videos (optional)" value={media} onChange={setMedia}
+              hint="Numbered files (1.jpg, 2.mp4…) go to their segment; files without a number are used in name order. Segments still empty get free stock images." />
           </div>
           <label className="block">
             <span className="nle-label">Project name</span>

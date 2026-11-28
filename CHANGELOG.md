@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.1
+
+**Your pictures always show up**
+- The Windows “Select Folder” window only lists folders, so a folder full of pictures looks empty (“No items match your search”). That's normal — but confusing. Every media chooser (New Project, One-Click wizard) now has **Select image / video files** (shows your pictures with thumbnails), **Choose a folder**, and drag & drop, plus a note explaining the folder window.
+- Right after choosing, the app shows **what it found**: how many images/videos, numbered vs not, file names and thumbnails — or a clear warning if the folder has no pictures.
+- **Images without a number in the name** (e.g. “ChatGPT Image Nov 27….png”, “image (3).webp”, “alaska.png”) are no longer skipped: they fill the segments that have no numbered media, in file-name order. Numbered files still go exactly to their segment; timings are unchanged. With no script, each picture gets its own segment.
+- The Media report lists “Used in name order” files, and a newly opened project no longer shows the previous project's report.
+
 ## 2.3.0
 
 **Transcription no longer gets stuck**
