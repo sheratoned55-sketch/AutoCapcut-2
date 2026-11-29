@@ -57,8 +57,14 @@ export async function deleteProject(id: string) {
   const db = await getDB();
   const project = await db.get('projects', id);
   if (project) {
-    // delete associated blobs (the bulk of the disk usage)
+    // delete associated blobs (the bulk of the disk usage) — except pictures a saved "My template" still uses
+    const keep = new Set<string>();
+    try {
+      const st = await db.get('settings', 'appSettings');
+      st?.myTemplates?.forEach((t: any) => t.layers?.forEach((l: any) => l.images?.forEach((r: string) => r && r.startsWith('blob:') && keep.add(r.slice(5)))));
+    } catch { /* ignore */ }
     for (const bid of collectBlobIds(project)) {
+      if (keep.has(bid)) continue;
       try { await db.delete('blobs', bid); } catch { /* ignore */ }
     }
     // delete associated handles
@@ -87,6 +93,11 @@ export async function purgeOrphans(): Promise<{ blobsDeleted: number; handlesDel
     for (const id of collectBlobIds(p)) usedBlobs.add(id);
     for (const id of collectHandleIds(p)) usedHandles.add(id);
   }
+  // pictures inside saved "My templates" outlive the project they came from
+  try {
+    const st = await db.get('settings', 'appSettings');
+    st?.myTemplates?.forEach((t: any) => t.layers?.forEach((l: any) => l.images?.forEach((r: string) => r && r.startsWith('blob:') && usedBlobs.add(r.slice(5)))));
+  } catch { /* ignore */ }
   let blobsDeleted = 0;
   let handlesDeleted = 0;
   for (const key of await db.getAllKeys('blobs')) {

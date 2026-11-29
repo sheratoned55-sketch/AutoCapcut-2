@@ -171,6 +171,10 @@ export function MediaBin({ selectedMediaId, onSelectMedia }: { selectedMediaId?:
               onClick={async () => { const f = await pickFiles(ACCEPT_MEDIA); if (f.length) run(selected.index, () => store.setSegmentOwnMedia(selected.index, f, 'append')); }}>
               <Plus size={12} /> Add more
             </Btn>
+            <Btn size="sm" variant="subtle" title="Delete this segment's media and use a matching free video clip instead (same time)" disabled={busySeg !== null}
+              onClick={() => run(selected.index, async () => { await store.replaceMedia(selected.matchedMedia.length ? selected.matchedMedia.map((m) => ({ segIndex: selected.index, mediaId: m.id })).slice(0, 1) : [{ segIndex: selected.index, mediaId: '' }], 'video'); })}>
+              <FilmIcon size={12} /> New video
+            </Btn>
             <Btn size="sm" variant="subtle" title="Simple text card from the segment's keywords (no AI, no GPU)" disabled={busySeg !== null}
               onClick={() => run(selected.index, () => store.regenerateVisual(selected.index))}>
               <Type size={12} /> Text card

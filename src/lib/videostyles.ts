@@ -45,6 +45,11 @@ export interface VideoStyle {
   inserts?: string[];
   /** Top-N list: countdown cards #N … #1 */
   countdown?: number;
+  /** 10 camera moves cycled image by image */
+  motionSet?: MotionStyleId[];
+  /** template look + animation this style gives every template */
+  tplLook?: string;
+  tplAnim?: string;
 }
 
 export const VIDEO_STYLES: VideoStyle[] = [
@@ -133,7 +138,7 @@ const VARIANTS: Variant[] = [
   { key: 'minimal', name: 'Minimal', desc: 'slow floats, soft dissolves, clean small captions', apply: (g) => ({ motion: 'float-up', amount: 0.06, transitions: ['dissolve'], transitionDuration: 0.9, punchIn: false, caption: 'minimal', look: g.look === 'horror' ? 'film-noir' : 'modern-clean', flavor: 'calm' }) },
   { key: 'retro', name: 'Retro Film', desc: 'VHS / Super 8 grain, glitch & RGB hits, typewriter captions', apply: (g) => ({ motion: 'handheld', amount: 0.09, transitions: ['rgb-split', 'film-burn', 'glitch'], transitionDuration: 0.4, caption: 'typewriter', look: ['kids', 'memories', 'travel', 'food', 'luxury'].includes(g.key) ? 'super8' : 'vhs-90s', flavor: 'retro', intro: 'typewriter' }) },
   { key: 'dark', name: 'Dark & Moody', desc: 'noir grade, vertigo pushes, black dips, tension sounds', apply: (g) => ({ motion: 'vertigo', amount: 0.1, transitions: ['flash-black', 'fade-black', 'diagonal-wipe'], transitionDuration: 0.5, caption: 'doc-serif', look: g.look === 'cctv' ? 'cctv' : 'film-noir', flavor: g.flavor === 'kids' ? 'storytelling' : g.flavor === 'hype' || g.flavor === 'viral' ? 'cinematic' : 'true-crime', intro: 'glitch' }) },
-  { key: 'velocity', name: 'Velocity Edit', desc: 'speed-ramp zooms, spin & zoom-through hits, flash cuts', apply: (g) => ({ motion: 'velocity', amount: 0.11, transitions: ['zoom-through', 'spin-zoom', 'flash-white'], transitionDuration: 0.35, punchIn: true, caption: 'word-pop', flavor: g.flavor === 'calm' ? 'cinematic' : g.flavor === 'horror' ? 'horror' : 'hype' }) },
+  { key: 'velocity', name: 'Velocity Edit', desc: 'speed-ramp zooms, spin & zoom-through hits, flash cuts', apply: (g) => ({ motion: 'velocity', amount: 0.11, transitions: ['zoom-through', 'whip-left', 'flash-white'], transitionDuration: 0.35, punchIn: true, caption: 'word-pop', flavor: g.flavor === 'calm' ? 'cinematic' : g.flavor === 'horror' ? 'horror' : 'hype' }) },
 ];
 
 function generateStyles(): VideoStyle[] {
@@ -155,6 +160,83 @@ function generateStyles(): VideoStyle[] {
   return out;
 }
 VIDEO_STYLES.push(...generateStyles());
+
+// ─── 105 more: documentary genres × documentary cuts (v2.5) ──────
+// Restrained, broadcast-style edits built on the Documentary Pro templates —
+// slow motivated camera moves, dissolves and dips to black, serif supers.
+const DOC_GENRES: Genre[] = [
+  { key: 'cold-war', name: 'Cold War Files', group: 'History', look: 'newsreel-ww2', motion: 'documentary', caption: 'doc-serif', flavor: 'documentary', transitions: ['fade-black', 'dissolve'], inserts: ['doc-redacted', 'doc-date-slate', 'doc-archive-stamp'], extra: { timeline: true, mapPin: true } },
+  { key: 'royals', name: 'Royal History', group: 'History', look: 'national-archive', motion: 'slow-reveal', caption: 'doc-serif', flavor: 'documentary', transitions: ['dissolve', 'light-leak'], inserts: ['doc-name-title', 'ph-frame-gold', 'doc-date-slate'], extra: { intro: 'title-card' } },
+  { key: 'disasters', name: 'Disasters & Survival', group: 'Documentary', look: 'cinematic-epic', motion: 'cinematic', caption: 'karaoke', flavor: 'cinematic', transitions: ['fade-black', 'dissolve'], inserts: ['doc-stat', 'doc-clock', 'doc-memorial'], extra: { labels: 3 } },
+  { key: 'ocean', name: 'Ocean & Shipwrecks', group: 'Documentary', look: 'nat-geo', motion: 'diagonal-drift', caption: 'doc-serif', flavor: 'documentary', transitions: ['dissolve', 'light-leak'], inserts: ['doc-map-route', 'doc-date-slate', 'doc-compare-stat'], extra: { mapPin: true } },
+  { key: 'archaeology', name: 'Archaeology & Lost Cities', group: 'History', look: 'national-archive', motion: 'documentary', caption: 'doc-serif', flavor: 'documentary', transitions: ['dissolve', 'film-burn'], inserts: ['doc-location', 'doc-then-now', 'ph-zoom-detail'], extra: { timeline: true } },
+  { key: 'conspiracy', name: 'Conspiracies & Cover-ups', group: 'Mystery & Horror', look: 'evidence', motion: 'vertigo', caption: 'typewriter', flavor: 'true-crime', transitions: ['fade-black', 'dissolve'], inserts: ['doc-redacted', 'doc-evidence-tag', 'doc-highlight'], extra: { spotlight: true } },
+  { key: 'heists', name: 'Heists & Scams', group: 'True Crime', look: 'true-crime', motion: 'handheld', caption: 'karaoke', flavor: 'true-crime', transitions: ['film-burn', 'fade-black'], inserts: ['doc-stat', 'doc-name-title', 'doc-evidence-tag'] },
+  { key: 'aviation', name: 'Aviation Mysteries', group: 'Documentary', look: 'cinematic-epic', motion: 'parallax', caption: 'doc-serif', flavor: 'cinematic', transitions: ['dissolve', 'fade-black'], inserts: ['doc-map-route', 'doc-clock', 'doc-chyron'], extra: { mapPin: true } },
+  { key: 'medicine', name: 'Medical Stories', group: 'Education', look: 'modern-clean', motion: 'storytelling', caption: 'minimal', flavor: 'documentary', transitions: ['dissolve', 'wipe-left'], inserts: ['doc-stat', 'doc-name-title', 'doc-quote'] },
+  { key: 'empires', name: 'Rise & Fall of Empires', group: 'History', look: 'history-channel', motion: 'parallax', caption: 'doc-serif', flavor: 'cinematic', transitions: ['dissolve', 'film-burn'], inserts: ['doc-timeline-bar', 'doc-chapter', 'doc-location'], extra: { timeline: true } },
+  { key: 'courtroom', name: 'Courtroom & Trials', group: 'True Crime', look: 'film-noir', motion: 'slow-reveal', caption: 'doc-serif', flavor: 'true-crime', transitions: ['fade-black', 'dissolve'], inserts: ['doc-witness', 'doc-quote', 'doc-name-title'] },
+  { key: 'investigation', name: 'Investigative Report', group: 'News', look: 'modern-clean', motion: 'news', caption: 'minimal', flavor: 'news', transitions: ['wipe-left', 'dissolve'], inserts: ['doc-chyron', 'doc-source', 'doc-highlight'], extra: { labels: 3 } },
+  { key: 'climate', name: 'Climate & Planet', group: 'Education', look: 'nat-geo', motion: 'documentary', caption: 'minimal', flavor: 'documentary', transitions: ['dissolve', 'light-leak'], inserts: ['doc-then-now', 'doc-stat', 'doc-compare-stat'] },
+  { key: 'engineering', name: 'Engineering Marvels', group: 'Education', look: 'modern-clean', motion: 'parallax', caption: 'minimal', flavor: 'tech', transitions: ['dissolve', 'zoom-through'], inserts: ['doc-stat', 'doc-location', 'doc-timeline-bar'] },
+  { key: 'legends', name: 'Urban Legends', group: 'Mystery & Horror', look: 'horror', motion: 'handheld', caption: 'fade-line', flavor: 'horror', transitions: ['fade-black', 'dissolve'], inserts: ['doc-question', 'doc-keyword', 'doc-witness'] },
+];
+const NOIR_LOOKS = ['horror', 'true-crime', 'evidence', 'film-noir', 'newsreel-ww2', 'national-archive', 'cctv'];
+const DOC_VARIANTS: Variant[] = [
+  { key: 'classic', name: 'Classic', desc: 'the genre’s signature look and pacing', apply: (g) => ({ motion: g.motion, transitions: g.transitions, caption: g.caption, look: g.look, flavor: g.flavor, tplAnim: 'rise' }) },
+  { key: 'cinematic', name: 'Cinematic', desc: 'parallax moves, light leaks, letterbox captions, focus-pull titles', apply: (g) => ({ motion: 'parallax', amount: 0.09, transitions: ['light-leak', 'fade-black', 'dissolve'], transitionDuration: 0.7, caption: 'letterbox', look: NOIR_LOOKS.includes(g.look) ? g.look : 'cinematic-epic', flavor: g.flavor === 'horror' || g.flavor === 'true-crime' ? g.flavor : 'cinematic', intro: 'cinematic-intro', tplLook: 'streaming', tplAnim: 'blur' }) },
+  { key: 'minimal', name: 'Minimal', desc: 'slow reveals, long dissolves, small clean captions', apply: (g) => ({ motion: 'slow-reveal', amount: 0.06, transitions: ['dissolve'], transitionDuration: 1.0, punchIn: false, caption: 'minimal', flavor: 'calm', tplLook: 'minimal', tplAnim: 'fade' }) },
+  { key: 'noir', name: 'Noir', desc: 'black & white grade, dolly pushes, dips to black', apply: (g) => ({ motion: 'vertigo', amount: 0.08, transitions: ['fade-black', 'dissolve'], transitionDuration: 0.7, caption: 'doc-serif', look: 'film-noir', flavor: g.flavor === 'calm' ? 'documentary' : 'true-crime', tplLook: 'noir', tplAnim: 'fade' }) },
+  { key: 'archive', name: 'Archive Film', desc: 'old-film grade, typewriter captions and archive stamps', apply: (g) => ({ motion: 'documentary', amount: 0.07, transitions: ['film-burn', 'dissolve'], transitionDuration: 0.6, caption: 'typewriter', look: g.look === 'newsreel-ww2' ? 'newsreel-ww2' : 'national-archive', flavor: 'documentary', intro: 'typewriter', tplLook: 'archive', tplAnim: 'typewriter', inserts: ['doc-archive-stamp', ...g.inserts.slice(0, 2)] }) },
+  { key: 'investigative', name: 'Investigative', desc: 'slow push-ins, document inserts, highlighted lines, wipes', apply: (g) => ({ motion: 'slow-reveal', amount: 0.08, transitions: ['wipe-left', 'dissolve'], transitionDuration: 0.5, caption: 'keyword', flavor: g.flavor === 'calm' ? 'news' : g.flavor, documentZoom: true, tplLook: 'crime', tplAnim: 'wipe-right', inserts: ['doc-highlight', 'doc-source', ...g.inserts.slice(0, 1)] }) },
+  { key: 'shorts', name: 'Shorts', desc: '9:16 pacing: snap zooms, bold captions, pop-in supers', apply: (g) => ({ motion: 'snap-zoom', amount: 0.1, transitions: ['zoom-cut', 'dissolve'], transitionDuration: 0.25, punchIn: true, caption: 'hormozi', flavor: g.flavor === 'horror' ? 'horror' : 'viral', intro: 'kinetic', subscribe: true, tplAnim: 'pop', inserts: g.inserts.slice(0, 2) }) },
+];
+for (const g of DOC_GENRES) for (const v of DOC_VARIANTS) {
+  const ap = v.apply(g);
+  VIDEO_STYLES.push({
+    id: `${g.key}--${v.key}`, name: `${g.name} · ${v.name}`, group: g.group,
+    desc: `${g.name}: ${v.desc}`,
+    motion: g.motion, amount: 0.08, transitions: g.transitions, transitionDuration: 0.6, punchIn: false,
+    caption: g.caption, look: g.look, flavor: g.flavor,
+    outro: v.key !== 'shorts', intro: 'title-card',
+    inserts: g.inserts,
+    ...g.extra,
+    ...ap,
+  });
+}
+
+// ─── Every style: 10 camera moves + a template look/animation ────
+const SETS: Record<string, MotionStyleId[]> = {
+  calm: ['documentary', 'slow-reveal', 'tilt-up', 'diagonal-drift', 'storytelling', 'parallax', 'tilt-down', 'cinematic', 'float-up', 'push-pull'],
+  cinematic: ['parallax', 'cinematic', 'slow-reveal', 'vertigo', 'diagonal-drift', 'documentary', 'orbit', 'tilt-up', 'push-pull', 'storytelling'],
+  tense: ['handheld', 'slow-reveal', 'vertigo', 'cinematic', 'documentary', 'tilt-down', 'diagonal-drift', 'push-pull', 'parallax', 'snap-zoom'],
+  news: ['news', 'documentary', 'slideshow', 'parallax', 'tilt-up', 'diagonal-drift', 'cinematic', 'push-pull', 'slow-reveal', 'storytelling'],
+  dreamy: ['dreamy', 'float-up', 'storytelling', 'slow-reveal', 'parallax', 'documentary', 'tilt-up', 'diagonal-drift', 'push-pull', 'cinematic'],
+  energy: ['viral', 'beat-pulse', 'snap-zoom', 'whip-settle', 'explainer', 'push-pull', 'parallax', 'news', 'elastic', 'velocity'],
+  velocity: ['velocity', 'snap-zoom', 'whip-settle', 'parallax', 'push-pull', 'beat-pulse', 'impact-shake', 'spiral', 'elastic', 'viral'],
+};
+const SET_OF: Partial<Record<MotionStyleId, string>> = {
+  velocity: 'velocity', viral: 'energy', 'beat-pulse': 'energy', 'snap-zoom': 'energy', elastic: 'energy', explainer: 'energy', 'whip-settle': 'energy', 'impact-shake': 'energy',
+  handheld: 'tense', vertigo: 'tense', news: 'news', slideshow: 'news', dreamy: 'dreamy', 'float-up': 'dreamy',
+  parallax: 'cinematic', cinematic: 'cinematic', trailer: 'cinematic', orbit: 'cinematic', spiral: 'cinematic',
+};
+/** The style's own move first, then 9 that suit it — never the same move twice in a row. */
+export function motionSetFor(motion: MotionStyleId): MotionStyleId[] {
+  const base = SETS[SET_OF[motion] || 'calm'];
+  return [motion, ...base.filter((m) => m !== motion)].slice(0, 10);
+}
+const LOOK_FOR: Record<string, string> = {
+  horror: 'crime', 'true-crime': 'crime', evidence: 'crime', cctv: 'crime', 'film-noir': 'noir',
+  'national-archive': 'archive', 'newsreel-ww2': 'archive', 'old-photo-album': 'paper', super8: 'paper', 'vhs-90s': 'archive',
+  'nat-geo': 'natgeo', 'history-channel': 'history', 'cinematic-epic': 'streaming', 'modern-clean': 'modern',
+  'youtube-explainer': 'sunset', 'dreamy-ai': 'royal',
+};
+const ANIM_FOR: Record<string, string> = { classic: 'rise', cinematic: 'blur', shorts: 'pop', minimal: 'fade', retro: 'typewriter', dark: 'fade', velocity: 'zoom-out' };
+for (const v of VIDEO_STYLES) {
+  if (!v.motionSet) v.motionSet = motionSetFor(v.motion);
+  if (!v.tplLook) v.tplLook = v.group === 'Tech' ? 'tech' : v.id.startsWith('luxury') ? 'luxe' : LOOK_FOR[v.look] || 'original';
+  if (!v.tplAnim) v.tplAnim = ANIM_FOR[v.id.split('--')[1] || ''] || 'builtin';
+}
 
 export const videoStyle = (id?: string) => VIDEO_STYLES.find((v) => v.id === id);
 
@@ -281,7 +363,10 @@ export function applyVideoStyle(project: Project, id: string, opts: { templates:
   up.autoAnimation = {
     ...baseAnim, enabled: true, kenBurns: true, motionStyle: v.motion, kenBurnsAmount: v.amount, punchIn: v.punchIn,
     transition: v.transitions.length ? 'auto' : 'none', transitionSet: v.transitions, transitionDuration: v.transitionDuration, pack: v.id,
+    motionSet: v.motionSet,
   };
+  // the style's template look, unless the user picked their own
+  if (!project.templateLook?.locked) up.templateLook = { look: v.tplLook, anim: v.tplAnim };
   if (opts.captions) up.captions = { ...(project.captions || { enabled: true }), enabled: project.captions?.enabled ?? true, styleId: v.caption, overrides: undefined };
   if (opts.sounds) {
     const mix = { ...DEFAULT_AUDIO_MIX, ...(project.audioMix || {}) };

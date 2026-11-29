@@ -17,7 +17,7 @@ import { transitionLayers, transitionFlash, maskPath, TRANS_NONE_ID } from './tr
 export const RESOLUTIONS: Record<ResolutionPreset, { h: number; label: string; bitrate: number }> = {
   '480p': { h: 480, label: '480p', bitrate: 2_500_000 },
   '720p': { h: 720, label: '720p (HD)', bitrate: 5_000_000 },
-  '1080p': { h: 1080, label: '1080p (Full HD)', bitrate: 10_000_000 },
+  '1080p': { h: 1080, label: '1080p (Full HD)', bitrate: 12_000_000 },
   '2k': { h: 1440, label: '2K (QHD)', bitrate: 18_000_000 },
 };
 
@@ -321,6 +321,9 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
     : Object.assign(document.createElement('canvas'), { width: W, height: H });
   // alpha:false lets the compositor skip per-pixel blending work — faster.
   const ctx = canvas.getContext('2d', { alpha: false }) as Ctx2D;
+  // best resampling for photos moving under camera motion (no shimmer)
+  (ctx as any).imageSmoothingEnabled = true;
+  (ctx as any).imageSmoothingQuality = 'high';
   if (!ctx) throw new Error('Could not create a 2D canvas context for rendering.');
 
   // Audio config
@@ -369,14 +372,16 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
   // Encoders
   const VideoEncoderCtor: any = (globalThis as any).VideoEncoder;
   const VideoFrameCtor: any = (globalThis as any).VideoFrame;
-  const codec = await pickAvcCodec(W, H, fps, res.bitrate);
+  // 60 fps needs ~1.5× the bits of 30 fps for the same per-frame quality
+  const bitrate = Math.round(res.bitrate * (fps > 30 ? 1.5 : 1));
+  const codec = await pickAvcCodec(W, H, fps, bitrate);
 
   let encoderError: any = null;
   const videoEncoder = new VideoEncoderCtor({
     output: (chunk: any, meta: any) => muxer.addVideoChunk(chunk, meta),
     error: (e: any) => { encoderError = e; },
   });
-  videoEncoder.configure({ codec, width: W, height: H, bitrate: res.bitrate, framerate: fps });
+  videoEncoder.configure({ codec, width: W, height: H, bitrate, framerate: fps, latencyMode: 'quality' });
 
   // Source provider for the unified renderer.
   const getSource = (mediaId: string): DrawSource | null =>

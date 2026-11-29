@@ -3,7 +3,7 @@
   "productName": "AutoCapcut",
   "description": "CapCut Auto-Editor desktop app",
   "private": true,
-  "version": "2.4.1",
+  "version": "2.5.0",
   "type": "module",
   "main": "electron/main.cjs",
   "author": "sheratoned55-sketch",

@@ -47,9 +47,9 @@ export function useT() {
 
 // ─── Primitives ─────────────────────────────────────────────────
 
-export function Btn({ children, onClick, variant = 'ghost', size = 'md', disabled, title, className = '', type = 'button' }: {
+export function Btn({ children, onClick, variant = 'ghost', size = 'md', disabled, title, className = '', type = 'button', 'data-qa': qa }: {
   children: ReactNode; onClick?: () => void; variant?: 'primary' | 'ghost' | 'subtle' | 'danger'; size?: 'sm' | 'md' | 'lg';
-  disabled?: boolean; title?: string; className?: string; type?: 'button' | 'submit';
+  disabled?: boolean; title?: string; className?: string; type?: 'button' | 'submit'; 'data-qa'?: string;
 }) {
   const v = {
     primary: 'bg-accent hover:bg-accent-hover text-white',
@@ -59,7 +59,7 @@ export function Btn({ children, onClick, variant = 'ghost', size = 'md', disable
   }[variant];
   const sz = { sm: 'text-xs px-2 py-1 gap-1', md: 'text-sm px-3 py-1.5 gap-1.5', lg: 'text-sm px-4 py-2.5 gap-2' }[size];
   return (
-    <button type={type} title={title} disabled={disabled} onClick={onClick}
+    <button type={type} title={title} disabled={disabled} onClick={onClick} data-qa={qa}
       className={`inline-flex items-center justify-center rounded-md font-medium transition-colors disabled:opacity-40 disabled:pointer-events-none ${v} ${sz} ${className}`}>
       {children}
     </button>

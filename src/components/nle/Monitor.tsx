@@ -34,7 +34,7 @@ export function Monitor() {
   // Compose (memoised on the parts of the project that affect rendering).
   const comp = useMemo(() => composeProject(project, store.settings?.captionPresets || []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [project.clips, project.transcript, project.segments, project.captions, project.templateInstances, project.grade, project.autoAnimation, project.audioMix, project.silence, project.transitions, store.settings?.captionPresets]);
+    [project.clips, project.transcript, project.segments, project.captions, project.templateInstances, project.grade, project.autoAnimation, project.audioMix, project.silence, project.transitions, project.templateLook, store.settings?.captionPresets]);
   const srcRemap = useMemo(() => new TimeRemap(project.audioDuration || 0), [project.audioDuration]);
   const mix = { ...DEFAULT_AUDIO_MIX, ...(project.audioMix || {}), sfx: { ...DEFAULT_AUDIO_MIX.sfx, ...(project.audioMix?.sfx || {}) } };
   const duck = useMemo(() => duckEnvelope(project.transcript || [], srcRemap, mix.duckStrength, mix.duck),
@@ -46,6 +46,7 @@ export function Monitor() {
   const dirtyRef = useRef(true);
   const projRef = useRef<Project>(project); projRef.current = project;
   const compRef = useRef(comp); compRef.current = comp;
+  const rcCache = useRef<{ p: Project; comp: typeof comp; w: number; h: number; ctx: ReturnType<typeof buildRenderCtx> } | null>(null);
   useEffect(() => { dirtyRef.current = true; }, [comp, project.clipAnimations, project.videoExport, W, H]);
 
   // ─── Bitmaps: windowed, downscaled decode (low RAM) ───
@@ -77,7 +78,7 @@ export function Monitor() {
       blobP.then(async (blob) => {
         if (!blob) return;
         try {
-          const bmp = await createImageBitmap(blob, { resizeWidth: Math.max(W, H) * 1.25 | 0, resizeQuality: 'medium' } as any);
+          const bmp = await createImageBitmap(blob, { resizeWidth: Math.max(W, H) * 1.25 | 0, resizeQuality: 'high' } as any);
           cache.current.set(id, bmp);
           dirtyRef.current = true;
         } catch { /* undecodable */ }
@@ -266,7 +267,14 @@ export function Monitor() {
       // playing — an idle editor uses ~0% CPU (frees the CPU for transcription/export).
       if (dirtyRef.current || vActive) {
         const p = projRef.current;
-        if (p.clips.length) renderTimelineFrame(ctx, timeRef.current, buildRenderCtx(p, compRef.current, getSource, canvas.width, canvas.height));
+        if (p.clips.length) {
+          // build the render context only when the project / size changed — not every frame
+          const rc = rcCache.current;
+          if (!rc || rc.p !== p || rc.comp !== compRef.current || rc.w !== canvas.width || rc.h !== canvas.height) {
+            rcCache.current = { p, comp: compRef.current, w: canvas.width, h: canvas.height, ctx: buildRenderCtx(p, compRef.current, getSource, canvas.width, canvas.height) };
+          }
+          renderTimelineFrame(ctx, timeRef.current, rcCache.current!.ctx);
+        }
         else { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
         dirtyRef.current = playingRef.current; // keep drawing while playing; idle frames draw once
       }

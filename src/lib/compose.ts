@@ -68,7 +68,9 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
   const mix = { ...DEFAULT_AUDIO_MIX, ...(project.audioMix || {}), sfx: { ...DEFAULT_AUDIO_MIX.sfx, ...(project.audioMix?.sfx || {}) } };
   const capSet = project.captions;
   const captionStyle = resolveCaptionStyle(capSet, captionPresets);
-  const captionLines = buildCaptionLines(project.transcript || [], project.segments || [], captionStyle.maxWords, capSet);
+  const hidden = capSet?.hiddenLines || [];
+  const captionLines = buildCaptionLines(project.transcript || [], project.segments || [], captionStyle.maxWords, capSet)
+    .filter((l) => !hidden.some((h) => Math.abs(h - l.start) < 0.02));
   const templates = [...(project.templateInstances || [])].sort((a, b) => a.start - b.start);
   const total = Math.max(project.audioDuration || 0, clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0));
   const remap = new TimeRemap(total, project.silence?.enabled ? project.silence.cuts : []);
@@ -82,7 +84,18 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
   const hooks: ComposeResult['hooks'] = {};
   if (plan.length) {
     const ms = aa.motionStyle || 'documentary';
-    hooks.motion = ms === 'documentary'
+    const set = (aa.motionSet || []).filter(Boolean);
+    if (set.length > 1) {
+      // a style's 10 moves, image by image (an extended image keeps its move)
+      const moveOf: number[] = [];
+      let k = -1;
+      clips.forEach((c, i) => { if (i === 0 || c.media.id !== clips[i - 1].media.id) k++; moveOf.push(k); });
+      hooks.motion = (c, idx, localT) => {
+        const m = set[(moveOf[idx] ?? idx) % set.length];
+        return m === 'documentary' ? kenBurnsTransform(plan[idx] ?? 0, localT, c.duration, aa.kenBurnsAmount)
+          : motionTransform(m, plan[idx] ?? 0, idx, localT, c.duration, aa.kenBurnsAmount);
+      };
+    } else hooks.motion = ms === 'documentary'
       ? (c, idx, localT) => kenBurnsTransform(plan[idx] ?? 0, localT, c.duration, aa.kenBurnsAmount)
       : (c, idx, localT) => motionTransform(ms, plan[idx] ?? 0, idx, localT, c.duration, aa.kenBurnsAmount);
   }
@@ -112,6 +125,8 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
   if (mix.sfx.reveal) for (const t of templates) sfx.push({ time: t.start, kind: mix.sfx.onTemplate || 'reveal' });
   if (mix.sfx.click) for (const t of kwTimes) sfx.push({ time: t, kind: mix.sfx.onKeyword || 'click' });
   }
+  const muted = mix.sfx.muted || [];
+  if (muted.length) for (let i = sfx.length - 1; i >= 0; i--) if (muted.some((m) => Math.abs(m - sfx[i].time) < 0.02)) sfx.splice(i, 1);
   for (const e of mix.sfxEvents || []) sfx.push({ time: e.time, kind: e.kind });
   sfx.sort((a, b) => a.time - b.time);
 
@@ -138,6 +153,15 @@ export function bindPost(project: Project, comp: ComposeResult, getSource: (id: 
   const clips = project.clips;
   const film = hasFilm(grade.film) ? grade.film! : null;
   if (!(grade.preset !== 'none' || Object.keys(grade.perClip || {}).length || grade.grain || grade.vignette || templates.length || capOn || film)) return undefined;
+  // Per template, once (not every frame): the clip under its start, the next
+  // distinct clip, and its photo-slot images.
+  const tplSources = templates.map((t) => {
+    const ci = clips.findIndex((c) => t.start >= c.start && t.start < c.start + c.duration);
+    const c0 = ci >= 0 ? clips[ci].media.id : null;
+    let c1: string | null = null;
+    if (ci >= 0) for (let k = ci + 1; k < clips.length; k++) if (clips[k].media.id !== c0) { c1 = clips[k].media.id; break; }
+    return { c0, c1, slots: templateSlotIds(project, t) };
+  });
   return (ctx, time, clip, idx) => {
     const preset = clip ? (grade.perClip?.[clip.media.id] || grade.preset) : grade.preset;
     if (preset !== 'none') drawGradeTints(ctx, preset, grade.intensity ?? 1, W, H);
@@ -145,18 +169,14 @@ export function bindPost(project: Project, comp: ComposeResult, getSource: (id: 
     if (grade.vignette) drawVignette(ctx, grade.vignetteStrength, W, H);
     if (grade.grain) drawGrain(ctx, time, grade.grainStrength, W, H);
     if (film) drawFilmFrame(ctx, time, W, H, film);
-    for (const t of templates) {
+    for (let n = 0; n < templates.length; n++) {
+      const t = templates[n];
       if (time < t.start) break;
       if (time >= t.start + t.duration) continue;
-      // sources: the clip under the template's start and the next distinct one
-      const ci = clips.findIndex((c) => t.start >= c.start && t.start < c.start + c.duration);
-      const c0 = clips[ci >= 0 ? ci : Math.max(0, idx)];
-      let c1: Clip | undefined;
-      for (let k = (ci >= 0 ? ci : idx) + 1; k < clips.length; k++) if (clips[k].media.id !== c0?.media.id) { c1 = clips[k]; break; }
-      // photo slots: images the user picked, else the images under / after the template
-      const slots = templateSlotIds(project, t);
-      const photos = slots.length ? slots.map((id) => (id ? getSource(id) : null)) : undefined;
-      drawTemplate(ctx, t, time, W, H, c0 ? getSource(c0.media.id) : null, c1 ? getSource(c1.media.id) : null, photos);
+      const src = tplSources[n];
+      const c0id = src.c0 ?? (clips[Math.max(0, idx)]?.media.id || null);
+      const photos = src.slots.length ? src.slots.map((id) => (id ? getSource(id) : null)) : undefined;
+      drawTemplate(ctx, t, time, W, H, c0id ? getSource(c0id) : null, src.c1 ? getSource(src.c1) : null, photos, project.templateLook);
     }
     if (capOn) drawCaptions(ctx, time, comp.captionLines, comp.captionStyle, W, H, animate);
   };

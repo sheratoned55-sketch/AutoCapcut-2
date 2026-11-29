@@ -206,6 +206,8 @@ export interface CaptionStyleDef {
 export interface CaptionSettings {
   enabled: boolean;
   styleId: string;
+  /** caption lines the user deleted (line start times, seconds) */
+  hiddenLines?: number[];
   /** full custom style (used when styleId === 'custom') */
   custom?: CaptionStyleDef;
   /** overrides applied on top of the chosen preset */
@@ -236,6 +238,37 @@ export interface TemplateInstance {
   sfx?: string;
   /** images for the photo slots: a media id from the project, or 'blob:<id>' for an uploaded picture; '' = automatic */
   images?: string[];
+  /** template look id (colours + fonts); empty = the project's template look */
+  look?: string;
+  /** entrance / exit animation id; empty = the project's template animation */
+  anim?: string;
+  /** placed by "Auto-detect important moments" (kind of moment) */
+  detected?: string;
+  /** instances added together from one "My template" share this id */
+  group?: string;
+}
+
+/** One layer of a user-made template (a template placed at an offset). */
+export interface MyTemplateLayer {
+  templateId: string;
+  offset: number;
+  duration: number;
+  texts: Record<string, string>;
+  look?: string;
+  anim?: string;
+  speed: number;
+  easing: Easing;
+  sfx?: string;
+  /** only uploaded pictures ('blob:…') travel between projects */
+  images?: string[];
+}
+
+/** A user-made template: several templates combined, saved for every project. */
+export interface MyTemplate {
+  id: string;
+  name: string;
+  createdAt: number;
+  layers: MyTemplateLayer[];
 }
 
 export type GradePresetId = 'none' | 'teal-orange' | 'vintage-film' | 'dark-moody' | 'golden-hour' | 'bw-archive' | 'sepia-1900' | 'cold-archive' | 'faded-70s';
@@ -296,6 +329,8 @@ export interface AutoAnimationSettings {
   pack?: string;
   /** transitions cycled when transition === 'auto' (set by a video template style) */
   transitionSet?: string[];
+  /** camera moves cycled image by image (10 per video style); empty = motionStyle only */
+  motionSet?: MotionStyleId[];
 }
 
 export type MotionStyleId = 'documentary' | 'storytelling' | 'cinematic' | 'viral' | 'handheld' | 'slideshow' | 'news' | 'dreamy' | 'trailer' | 'explainer'
@@ -325,6 +360,8 @@ export interface AudioMixSettings {
     keywordDensity?: 'off' | 'some' | 'many';
     /** sounds when template text and keywords appear (default on) */
     templateText?: boolean;
+    /** automatic sounds the user deleted (times, seconds) */
+    muted?: number[];
   };
   /** SFX placed by hand on the SFX track (source seconds) */
   sfxEvents?: { id: string; time: number; kind: string }[];
@@ -372,6 +409,8 @@ export interface Recipe {
   silence?: Omit<SilenceSettings, 'cuts'>;
   videoExport?: VideoExportSettings;
   templateStyle?: AutoAnimationSettings['style'];
+  /** look + animation used by every template that has no own choice */
+  templateLook?: { look?: string; anim?: string; locked?: boolean };
   docStyle?: string;
 }
 
@@ -401,6 +440,8 @@ export interface Project {
   // ─── v2 ───
   captions?: CaptionSettings;
   templateInstances?: TemplateInstance[];
+  /** look + animation used by every template that has no own choice (locked = user picked it, styles keep it) */
+  templateLook?: { look?: string; anim?: string; locked?: boolean };
   grade?: GradeSettings;
   autoAnimation?: AutoAnimationSettings;
   audioMix?: AudioMixSettings;
@@ -470,4 +511,6 @@ export interface AppSettings {
   textCardFallback?: boolean;
   /** UI label language. */
   uiLang?: 'en' | 'ur';
+  /** templates the user combined and saved (Template tab → My templates) */
+  myTemplates?: MyTemplate[];
 }

@@ -7,13 +7,13 @@ import { transcribeOnline, onlineAvailable } from './lib/online';
 import { transcribeNative, nativeAvailable } from './lib/native';
 import { parseMediaName, naturalSort, buildTimeline } from './lib/matching';
 import { exportCapCutDraft, exportSrtCsv, importTemplateFromFolder, simulateExportWithMockTemplate, ValidationReport } from './lib/export';
-import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal } from './lib/render';
+import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal, frameDims } from './lib/render';
 import { catalogFor } from './lib/animations';
 import { composeProject, buildRenderCtx, templatePhotoIds, findMedia } from './lib/compose';
 import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUDIO_MIX } from './lib/audiomix';
 import { placeUnnumbered } from './lib/mediaorder';
 import { segmentsFromTranscript, segmentsFromTranscriptN, generateVisualBlob, pickDesign, keywordsFor, VISUAL_DESIGNS, VisualDesignId } from './lib/visuals';
-import { searchStock, downloadStock, toMediaSource, queriesFor, StockResult } from './lib/stock';
+import { searchStock, downloadStock, toMediaSource, queriesFor, StockResult, searchStockVideo, downloadStockVideo } from './lib/stock';
 import { videoStyle, buildAutoTemplates } from './lib/videostyles';
 import { isConvertibleImage, isConvertibleVideo, convertMedia, probeVideo } from './lib/convert';
 
@@ -122,6 +122,7 @@ interface StoreContextValue {
   dismissAutoJob: () => void;
   regenerateVisual: (segIndex: number) => Promise<void>;
   setSegmentOwnMedia: (segIndex: number, files: File[], mode?: 'replace' | 'append') => Promise<void>;
+  replaceMedia: (targets: { segIndex: number; mediaId: string }[], how: 'image' | 'video' | 'gap' | 'files', files?: File[]) => Promise<{ replaced: number; failed: number }>;
   removeSegmentMedia: (segIndex: number, mediaId: string) => Promise<void>;
   fillMissingWithVisuals: () => Promise<void>;
   refetchSegment: (segIndex: number, query?: string) => Promise<boolean>;
@@ -134,7 +135,7 @@ interface StoreContextValue {
 const StoreContext = createContext<StoreContextValue | null>(null);
 
 /** Project fields that count as user edits (undo/redo). */
-const EDIT_KEYS = ['name', 'segments', 'clips', 'clipAnimations', 'transitions', 'videoExport', 'captions', 'templateInstances', 'grade', 'autoAnimation', 'audioMix', 'silence', 'docStyle'];
+const EDIT_KEYS = ['name', 'segments', 'clips', 'clipAnimations', 'transitions', 'videoExport', 'captions', 'templateInstances', 'templateLook', 'grade', 'autoAnimation', 'audioMix', 'silence', 'docStyle'];
 
 export function useStore() {
   const ctx = useContext(StoreContext);
@@ -1252,8 +1253,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     onProgress(0.02, 'Collecting media…');
     const blobs = await collectMediaBlobs(project);
 
-    // Decode images to bitmaps (one per unique image clip).
+    // Decode images to bitmaps (one per unique image clip), pre-scaled with
+    // high-quality resampling to what the frame needs (1.6× cover, room for
+    // camera moves). Huge photos then cost a fraction of the memory, every
+    // frame draws faster, and moving images don't shimmer.
     onProgress(0.05, 'Decoding images…');
+    const { w: outW, h: outH } = frameDims(settings.resolution, settings.aspectRatio);
+    const decodeFor = async (blob: Blob): Promise<ImageBitmap> => {
+      const full = await createImageBitmap(blob);
+      const f = Math.max(outW / full.width, outH / full.height) * 1.6;
+      if (f >= 1) return full;
+      try {
+        const small = await createImageBitmap(full, { resizeWidth: Math.max(2, Math.round(full.width * f)), resizeHeight: Math.max(2, Math.round(full.height * f)), resizeQuality: 'high' } as any);
+        full.close();
+        return small;
+      } catch { return full; }
+    };
     const imageBitmaps = new Map<string, DrawSource>();
     const videoElements = new Map<string, HTMLVideoElement>();
     const tempUrls: string[] = [];
@@ -1265,7 +1280,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!blob) continue;
       if (clip.isImage) {
         try {
-          const bmp = await createImageBitmap(blob);
+          const bmp = await decodeFor(blob);
           imageBitmaps.set(clip.media.id, bmp);
         } catch { /* skip undecodable image */ }
       } else {
@@ -1289,7 +1304,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         let blob: Blob | null = null;
         if (id.startsWith('blob:')) blob = (await getBlob(id.slice(5))) || null;
         else { const m = findMedia(project, id); if (m && m.kind === 'image') blob = blobs.get(id) || null; }
-        if (blob) imageBitmaps.set(id, await createImageBitmap(blob));
+        if (blob) imageBitmaps.set(id, await decodeFor(blob));
       } catch { /* undecodable */ }
     }
 
@@ -1656,6 +1671,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       videoExport: cur.videoExport,
       templateStyle: cur.autoAnimation?.style,
       docStyle: cur.docStyle,
+      templateLook: cur.templateLook,
     };
     await writeSettings({ recipes: [...(appSettingsRef.current?.recipes || []), r] });
     addLog(`Saved recipe: ${r.name}`);
@@ -1673,6 +1689,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (r.videoExport) up.videoExport = r.videoExport;
     if (r.silence) up.silence = { ...r.silence, cuts: cur.silence?.cuts || [] };
     if (r.docStyle) up.docStyle = r.docStyle;
+    if (r.templateLook) up.templateLook = r.templateLook;
     await updateProject(up);
     addLog(`Applied recipe: ${r.name}`);
   }, [updateProject, addLog]);
@@ -1897,6 +1914,72 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     await rebuildWith(segs);
   }, [rebuildWith]);
 
+  /**
+   * Delete media and put something else in exactly the same place: a new
+   * matching free image or video for the segment's words, the user's own files
+   * (in order), or nothing (the previous image extends, as before). Segment
+   * times never change — only what is shown inside them.
+   */
+  const replaceMedia = useCallback(async (targets: { segIndex: number; mediaId: string }[], how: 'image' | 'video' | 'gap' | 'files', files?: File[]): Promise<{ replaced: number; failed: number }> => {
+    const cur = latestRef.current;
+    if (!cur || !targets.length) return { replaced: 0, failed: 0 };
+    const segs = [...cur.segments];
+    const used = new Set<string>(segs.flatMap((sg) => sg.matchedMedia.map((m) => m.source?.fileUrl || '')).filter(Boolean));
+    const keys = { pexelsKey: appSettingsRef.current?.pexelsKey, pixabayKey: appSettingsRef.current?.pixabayKey };
+    let replaced = 0, failed = 0, fileIdx = 0;
+    for (const tg of targets) {
+      const i = segs.findIndex((x) => x.index === tg.segIndex);
+      if (i < 0) { failed++; continue; }
+      const sg = segs[i];
+      const pos = sg.matchedMedia.findIndex((m) => m.id === tg.mediaId);
+      let item: MediaItem | null = null;
+      if (how === 'image') {
+        item = await fetchStockFor(sg, cur.name, used);
+      } else if (how === 'video') {
+        for (const q of queriesFor(keywordsFor(sg, cur.name))) {
+          const list = await searchStockVideo(q, keys, undefined, used);
+          for (const r of list) {
+            try {
+              const blob = await downloadStockVideo(r);
+              used.add(r.fileUrl);
+              const id = genId();
+              const file = new File([blob], `${sg.index}.${/webm/i.test(blob.type) ? 'webm' : 'mp4'}`, { type: blob.type });
+              const prep = await prepareMedia(file, 'video', id, false);
+              if (!prep) continue;
+              if (!prep.blobId) await saveBlob(id, prep.file);
+              item = { id, kind: 'video', name: file.name, segment: sg.index, subIndex: 0, blobId: prep.blobId || id, size: prep.file.size, duration: prep.duration, width: r.width, height: r.height, source: toMediaSource(r, q) };
+              break;
+            } catch { /* next result */ }
+          }
+          if (item) break;
+        }
+      } else if (how === 'files' && files?.length) {
+        const fl = files[fileIdx++ % files.length];
+        const kind = isVideoFile(fl.name) || isConvertibleVideo(fl.name) ? 'video' : isImageFile(fl.name) || isConvertibleImage(fl.name) ? 'image' : null;
+        if (kind) {
+          const id = genId();
+          const prep = await prepareMedia(fl, kind, id, isConvertibleImage(fl.name) || isConvertibleVideo(fl.name));
+          if (prep) {
+            if (!prep.blobId) await saveBlob(id, prep.file);
+            item = { id, kind: prep.kind, name: fl.name, segment: sg.index, subIndex: 0, blobId: prep.blobId || id, size: prep.file.size, duration: prep.kind === 'video' ? prep.duration : undefined };
+          }
+        }
+      }
+      if (how !== 'gap' && !item) { failed++; continue; }
+      const media = [...sg.matchedMedia];
+      if (item) {
+        item.subIndex = pos >= 0 ? media[pos].subIndex : media.length;
+        if (pos >= 0) media[pos] = item; else media.push(item);
+      } else if (pos >= 0) media.splice(pos, 1);
+      segs[i] = withFlags(sg, media);
+      replaced++;
+    }
+    if (replaced) await rebuildWith(segs);
+    const what = how === 'image' ? 'new matching image' : how === 'video' ? 'new matching video' : how === 'files' ? 'your file' : 'nothing (previous image extends)';
+    addLog(`Replaced ${replaced} item(s) with ${what}${failed ? ` · ${failed} could not be replaced` : ''}.`, failed ? 'warn' : 'info');
+    return { replaced, failed };
+  }, [fetchStockFor, prepareMedia, rebuildWith, addLog]);
+
   const fillMissingWithVisuals = useCallback(async () => {
     const cur = latestRef.current;
     if (!cur) return;
@@ -2068,7 +2151,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     saveCaptionPreset, deleteCaptionPreset,
     autoJob, pendingAutoBuild, queueAutoBuild, runAutoBuild, cancelAutoBuild, dismissAutoJob,
     regenerateVisual, setSegmentOwnMedia, removeSegmentMedia, fillMissingWithVisuals,
-    refetchSegment, fillMissingWithStock,
+    refetchSegment, fillMissingWithStock, replaceMedia,
     scanReport, rescanMedia,
   };
 

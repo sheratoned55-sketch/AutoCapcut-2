@@ -130,8 +130,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.4.1 (latest)
+          name: AutoCapcut for Windows v2.5.0 (latest)
           body: |
+            **v2.5.0 — professional documentary editing: 345 styles, 159 templates with 16 looks × 16 animations, auto-detected moments, your own templates & styles, delete + replace anything, faster and sharper.**
+
+            - **105 new documentary styles (345 total)** — Cold War, Royal History, Disasters, Shipwrecks, Archaeology, Conspiracies, Heists, Aviation, Medical, Empires, Courtroom, Investigative, Climate, Engineering, Urban Legends — each in 7 cuts (Classic, Cinematic, Minimal, Noir, Archive Film, Investigative, Shorts). **Every style has 10 camera moves** that change image by image, plus its own template look and animation.
+            - **24 Documentary Pro templates (159 total):** date slate, location line, name super, big stat counter, quote, question, key word, chapter card, archive stamp, source credit, redacted file, timeline bar, map route, evidence tag, then & now, highlighted line, cinematic title, clock, in memory, compare numbers, witness statement, news chyron, photo credit, end credits.
+            - **Every template: 16 looks** (colours + fonts: Streaming Doc, History Channel, True Crime, Archive Typewriter, Film Noir, Wildlife Yellow…) **× 16 animations** (fade, rise, wipe, iris, focus pull, type on…). Choose once for all templates, or per template.
+            - **Auto-detect important moments:** dates, money, numbers, places, people, quotes, questions, key words and chapter turns are found in your script and the matching template is suggested — tick the ones you want.
+            - **Make your own:** tick templates → **Combine → My template** (saved for every project, editable layer by layer). **My styles:** save your whole setup (moves, looks, captions, colour, sounds) as your own style.
+            - **Select & delete anything:** Ctrl/Shift+click templates, sounds, caption lines, music or images on the timeline and press Delete. Overlapping templates get their own lanes.
+            - **Delete an image or video and replace it in the same place:** a new matching free image, a new matching free **video** (Pexels / Pixabay / Wikimedia), your own files, or nothing. Timing never changes.
+            - **Faster & sharper:** images are pre-scaled with high-quality resampling for export (less memory, faster frames, no shimmer), higher 1080p / 60 fps bitrate, a lighter preview loop.
+
             **v2.4.1 — the v1.7.3 animations are back in front, with bulk selection.** Animation tab opens on **Animations (bulk)**: the 74 animations + transitions from v1.7.3, apply to all or selected images. New: select by range (images 5 to 20), every Nth image, invert, Shift+click; **8 Pro looks** (Documentary Ken Burns, True Crime slow push, Cinematic glide…) that alternate camera direction image by image; **Mix** uses clean moves only and never repeats the same move back to back (spins/shakes/bounces are marked BOLD). Image timing never changes.
 
             **v2.4.0 — 240 video editing styles, photo templates where you choose the images, 59 professional sound effects, 26 camera moves, 37 transitions, and captions that always work.**
@@ -166,9 +177,9 @@ jobs:
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.4.1`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.5.0`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.4.1.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.4.1.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.5.0.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.5.0.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false

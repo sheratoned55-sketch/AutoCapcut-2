@@ -119,6 +119,65 @@ export async function searchStock(query: string, keys: StockKeys, f: Fetcher = n
   return [];
 }
 
+// ─── Stock video (for replacing a deleted clip with footage) ─────
+
+export interface StockVideo extends StockResult { duration?: number }
+
+async function pexelsVideo(q: string, key: string, f: Fetcher): Promise<StockVideo[]> {
+  const j = await f(`https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&per_page=10&orientation=landscape&size=medium`, { Authorization: key });
+  return (j.videos || []).map((v: any) => {
+    // smallest HD file ≥ 1280 wide keeps downloads light
+    const files = (v.video_files || []).filter((x: any) => x.file_type === 'video/mp4' && (x.width || 0) >= 1280).sort((a: any, b: any) => (a.width || 0) - (b.width || 0));
+    const file = files[0] || (v.video_files || []).find((x: any) => x.file_type === 'video/mp4');
+    return file && { provider: 'Pexels', fileUrl: file.link, pageUrl: v.url, license: 'Pexels License (free to use)', author: v.user?.name, width: file.width, height: file.height, duration: v.duration };
+  }).filter(Boolean);
+}
+
+async function pixabayVideo(q: string, key: string, f: Fetcher): Promise<StockVideo[]> {
+  const j = await f(`https://pixabay.com/api/videos/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&safesearch=true&per_page=10`);
+  return (j.hits || []).map((h: any) => {
+    const v = h.videos?.medium?.url ? h.videos.medium : h.videos?.small || h.videos?.large;
+    return v?.url && { provider: 'Pixabay', fileUrl: v.url, pageUrl: h.pageURL, license: 'Pixabay Content License (free to use)', author: h.user, width: v.width, height: v.height, duration: h.duration };
+  }).filter(Boolean);
+}
+
+async function wikimediaVideo(q: string, f: Fetcher): Promise<StockVideo[]> {
+  const url = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6'
+    + `&gsrsearch=${encodeURIComponent(q + ' filetype:video')}&gsrlimit=10&prop=imageinfo&iiprop=url|extmetadata|size|mime`;
+  const j = await f(url);
+  const pages = Object.values(j.query?.pages || {}) as any[];
+  return pages.map((p) => {
+    const ii = p.imageinfo?.[0] || {};
+    const md = ii.extmetadata || {};
+    return { provider: 'Wikimedia Commons', fileUrl: ii.url, pageUrl: ii.descriptionurl, license: stripHtml(md.LicenseShortName?.value) || 'See source page', author: stripHtml(md.Artist?.value), width: ii.width, height: ii.height, duration: ii.duration, mime: ii.mime, size: ii.size };
+  }).filter((r: any) => r.fileUrl && /webm/i.test(r.mime || r.fileUrl) && (r.size || 0) < 80_000_000 && (r.width || 0) >= 640);
+}
+
+/** Free stock videos for a query: Pexels → Pixabay (your keys) → Wikimedia Commons. Never throws. */
+export async function searchStockVideo(query: string, keys: StockKeys, f: Fetcher = netFetch, exclude?: Set<string>): Promise<StockVideo[]> {
+  const jobs: [string, () => Promise<StockVideo[]>][] = [];
+  if (keys.pexelsKey) jobs.push(['Pexels', () => pexelsVideo(query, keys.pexelsKey!, f)]);
+  if (keys.pixabayKey) jobs.push(['Pixabay', () => pixabayVideo(query, keys.pixabayKey!, f)]);
+  jobs.push(['Wikimedia Commons', () => wikimediaVideo(query, f)]);
+  for (const [name, run] of jobs) {
+    if ((cooldown.get(name) || 0) > Date.now()) continue;
+    try {
+      const list = await paced(name, run);
+      const usable = exclude ? list.filter((r) => !exclude.has(r.fileUrl)) : list;
+      if (usable.length) return usable;
+    } catch (e: any) {
+      if (e?.status === 429 || e?.status === 401 || e?.status === 403) cooldown.set(name, Date.now() + 10 * 60_000);
+    }
+  }
+  return [];
+}
+
+export async function downloadStockVideo(r: StockVideo, f: Fetcher = netFetch): Promise<Blob> {
+  const b: Blob = await f(r.fileUrl, {}, 'blob');
+  if (!b || b.size < 20000) throw new Error('empty video');
+  return b.type && b.type.startsWith('video/') ? b : new Blob([b], { type: /webm/i.test(r.fileUrl) ? 'video/webm' : 'video/mp4' });
+}
+
 /** For tests: forget cooldowns/caches. */
 export function resetStockState() { cooldown.clear(); cache.clear(); nextSlot.clear(); }
 

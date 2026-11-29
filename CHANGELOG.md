@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.5.0
+
+**Styles**
+- 105 new documentary styles (345 total): Cold War Files, Royal History, Disasters & Survival, Ocean & Shipwrecks, Archaeology & Lost Cities, Conspiracies & Cover-ups, Heists & Scams, Aviation Mysteries, Medical Stories, Rise & Fall of Empires, Courtroom & Trials, Investigative Report, Climate & Planet, Engineering Marvels, Urban Legends — each in 7 cuts: Classic, Cinematic, Minimal, Noir, Archive Film, Investigative, Shorts.
+- Every style (all 345) now has **10 camera moves** that change image by image (never the same move twice in a row) and its own template look + animation. Animation → Auto motion shows the 10 moves: remove, add, reorder, or go back to the style's moves.
+- **My styles** (Style tab): save your whole setup — camera moves, template look, captions, colour, sounds — and apply it to any project.
+- The Velocity cut no longer uses spin transitions.
+
+**Templates**
+- 24 **Documentary Pro** templates (159 total), restrained broadcast-style graphics: Date Slate, Location Line, Name Super, Big Stat, Quote, Question, Key Word, Chapter Card, Archive Stamp, Source Credit, Redacted File, Timeline Bar, Map Route, Evidence Tag, Then & Now, Highlighted Line, Cinematic Title, Time Stamp Clock, In Memory, Compare Numbers, Witness Statement, News Chyron, Photo Credit, End Credits.
+- **16 looks** (colours + fonts + colour treatment) and **16 animations** (in & out) for every template. Set them once for all templates (Template tab) or per template; video styles set their own unless you picked one.
+- **Auto-detect important moments**: finds dates, money, numbers & stats, places, people, quotes, questions, key words and chapter turns in the script/transcript, times them to the spoken word, and suggests the matching template. Choose kinds and density (light / normal / rich), tick which to add, remove them all in one click.
+- **My templates**: tick templates on the timeline → Combine → saved for every project; add with one click, edit name / layers / offsets / look / animation, delete.
+- Template gallery pages 24 at a time (faster to open).
+
+**Select, delete, replace**
+- Timeline: click to select, Ctrl/Shift+click for several — templates, automatic sounds, sounds you added, caption lines, music, images — then Delete (or the Delete button). Esc clears. Overlapping templates are stacked in lanes so each can be clicked.
+- Delete an image or video and choose what goes in its place: a new matching free image, a new matching free video (Pexels / Pixabay with your keys, Wikimedia Commons without), your own files (in order), or nothing (previous image extends). Media bin: **New video** button. Segment timing never changes.
+- Template tab: tick boxes on the timeline list — All / From style / Detected / None — delete or combine the ticked ones.
+
+**Speed & quality**
+- Export pre-scales every image to what the frame needs with high-quality resampling: much less memory for big photos, faster frames, no shimmer on camera moves.
+- 1080p export at 12 Mbps; 60 fps exports get 1.5× bitrate; encoder set to quality mode; high-quality image smoothing.
+- Preview builds its render setup once per edit instead of every frame; template sources are worked out once instead of per frame; sharper preview decode.
+
 ## 2.4.1
 
 **v1.7.3 animations, front and centre, with bulk selection**

@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Music, Trash2, Play, Plus, Scissors, Undo2, Loader2, FolderOpen, Download, Save, ChevronDown, ChevronRight, Film } from 'lucide-react';
 import { useStore } from '../../store';
-import { AspectRatio, AudioMixSettings, AutoAnimationSettings, GradePresetId, GradeSettings, ImageFit, ResolutionPreset, VideoExportSettings } from '../../types';
+import { MotionStyleId, AspectRatio, AudioMixSettings, AutoAnimationSettings, GradePresetId, GradeSettings, ImageFit, ResolutionPreset, VideoExportSettings } from '../../types';
 import { GRADES, DEFAULT_GRADE, DEFAULT_AUTO_ANIM, gradeFilter, MOTION_STYLES } from '../../lib/fx';
 import { DEFAULT_AUDIO_MIX, SFX_LIBRARY, SFX_CATEGORIES, synthSfx } from '../../lib/audiomix';
 import { SOUND_FLAVORS, flavorForPack } from '../../lib/sounddesign';
 import { composeProject } from '../../lib/compose';
+import { videoStyle } from '../../lib/videostyles';
 import { RESOLUTIONS, frameDims, estimateExportBytes, formatBytes } from '../../lib/render';
 import { AnimationPanel, ExportPanel, useImageUrls } from '../EditorScreen';
 import { usePlayhead } from './playhead';
@@ -91,6 +92,7 @@ export function AnimationTab() {
           <Toggle checked={a.kenBurns} onChange={(v) => set({ kenBurns: v })} label="Camera motion" hint="Alternating moves — never the same twice in a row" />
           <Select label="Motion style" value={a.motionStyle || 'documentary'} onChange={(v) => set({ motionStyle: v })}
             options={MOTION_STYLES.map((m) => ({ value: m.id, label: `${m.name} — ${m.desc}` }))} />
+          <MoveSet value={a.motionSet || []} onChange={(ms) => set({ motionSet: ms })} styleId={a.pack} />
           <Slider label="Move strength" value={a.kenBurnsAmount} min={0.03} max={0.25} step={0.005} onChange={(v) => set({ kenBurnsAmount: v })} disabled={!a.kenBurns} format={(v) => `${Math.round(v * 100)}%`} />
           <Toggle checked={a.punchIn} onChange={(v) => set({ punchIn: v })} label="Keyword punch-in" hint="Quick push-in on important words" />
           <Select label="Transitions" value={a.transition} onChange={(v) => set({ transition: v as AutoAnimationSettings['transition'], transitionSet: undefined })}
@@ -98,6 +100,42 @@ export function AnimationTab() {
           <Slider label="Transition duration" value={a.transitionDuration} min={0.15} max={1.5} step={0.05} onChange={(v) => set({ transitionDuration: v })} disabled={a.transition === 'none'} format={(v) => `${v.toFixed(2)}s`} />
         </div>
       </Section>}
+    </div>
+  );
+}
+
+/** The camera moves a style cycles image by image — add, remove, reorder. */
+function MoveSet({ value, onChange, styleId }: { value: MotionStyleId[]; onChange: (v: MotionStyleId[]) => void; styleId?: string }) {
+  const [add, setAdd] = useState<MotionStyleId>('documentary');
+  const name = (id: string) => MOTION_STYLES.find((m) => m.id === id)?.name || id;
+  const move = (i: number, d: number) => { const n = [...value]; const j = i + d; if (j < 0 || j >= n.length) return; [n[i], n[j]] = [n[j], n[i]]; onChange(n); };
+  const fromStyle = videoStyle(styleId)?.motionSet;
+  return (
+    <div className="space-y-1.5" data-qa="move-set">
+      <span className="block text-xs text-ink-200">Camera moves, image by image ({value.length || 1})</span>
+      {value.length ? (
+        <div className="space-y-0.5">
+          {value.map((m, i) => (
+            <div key={i} className="flex items-center gap-1 text-2xs bg-ink-900 border border-ink-600 rounded px-1.5 py-0.5" data-qa="move-item">
+              <span className="text-ink-500 w-4">{i + 1}</span>
+              <span className="flex-1 text-ink-100 truncate" title={MOTION_STYLES.find((x) => x.id === m)?.desc}>{name(m)}</span>
+              <button className="text-ink-400 hover:text-white px-0.5" onClick={() => move(i, -1)} title="Earlier">↑</button>
+              <button className="text-ink-400 hover:text-white px-0.5" onClick={() => move(i, 1)} title="Later">↓</button>
+              <button className="text-ink-400 hover:text-red-400 px-0.5" data-qa="move-del" onClick={() => onChange(value.filter((_, k) => k !== i))} title="Remove"><Trash2 size={10} /></button>
+            </div>
+          ))}
+        </div>
+      ) : <p className="text-2xs text-ink-400">Every image uses the motion style above. Add moves to cycle them image by image.</p>}
+      <div className="flex gap-1">
+        <select className="nle-input py-0.5 text-xs flex-1" value={add} onChange={(e) => setAdd(e.target.value as MotionStyleId)}>
+          {MOTION_STYLES.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+        <Btn size="sm" variant="subtle" data-qa="move-add" onClick={() => onChange([...value, add])}><Plus size={11} /> Add</Btn>
+      </div>
+      <div className="flex gap-1.5 flex-wrap">
+        {fromStyle && <Btn size="sm" onClick={() => onChange(fromStyle)}>Style’s 10 moves</Btn>}
+        {value.length > 0 && <Btn size="sm" onClick={() => onChange([])}>Clear</Btn>}
+      </div>
     </div>
   );
 }
