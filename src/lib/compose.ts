@@ -155,13 +155,7 @@ export function bindPost(project: Project, comp: ComposeResult, getSource: (id: 
   if (!(grade.preset !== 'none' || Object.keys(grade.perClip || {}).length || grade.grain || grade.vignette || templates.length || capOn || film)) return undefined;
   // Per template, once (not every frame): the clip under its start, the next
   // distinct clip, and its photo-slot images.
-  const tplSources = templates.map((t) => {
-    const ci = clips.findIndex((c) => t.start >= c.start && t.start < c.start + c.duration);
-    const c0 = ci >= 0 ? clips[ci].media.id : null;
-    let c1: string | null = null;
-    if (ci >= 0) for (let k = ci + 1; k < clips.length; k++) if (clips[k].media.id !== c0) { c1 = clips[k].media.id; break; }
-    return { c0, c1, slots: templateSlotIds(project, t) };
-  });
+  const tplSources = templates.map((t) => templateSources(project, t));
   return (ctx, time, clip, idx) => {
     const preset = clip ? (grade.perClip?.[clip.media.id] || grade.preset) : grade.preset;
     if (preset !== 'none') drawGradeTints(ctx, preset, grade.intensity ?? 1, W, H);
@@ -230,6 +224,16 @@ export function templateSlotIds(project: Project, inst: TemplateInstance): strin
   for (let k = ci; k < clips.length && auto.length < n; k++) if (!auto.includes(clips[k].media.id)) auto.push(clips[k].media.id);
   for (let k = ci - 1; k >= 0 && auto.length < n; k--) if (!auto.includes(clips[k].media.id)) auto.push(clips[k].media.id);
   return Array.from({ length: n }, (_, i) => inst.images?.[i] || auto[i] || auto[i % Math.max(1, auto.length)] || '');
+}
+
+/** What a template draws from: the clip under its start, the next distinct clip, and its photo slots. */
+export function templateSources(project: Project, t: TemplateInstance): { c0: string | null; c1: string | null; slots: string[] } {
+  const clips = project.clips;
+  const ci = clips.findIndex((c) => t.start >= c.start && t.start < c.start + c.duration);
+  const c0 = ci >= 0 ? clips[ci].media.id : null;
+  let c1: string | null = null;
+  if (ci >= 0) for (let k = ci + 1; k < clips.length; k++) if (clips[k].media.id !== c0) { c1 = clips[k].media.id; break; }
+  return { c0, c1, slots: templateSlotIds(project, t) };
 }
 
 /** Photo-slot ids used by templates that overlap [from, to] (all when no range). */

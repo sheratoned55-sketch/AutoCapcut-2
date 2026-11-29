@@ -8,6 +8,8 @@ import { transcribeNative, nativeAvailable } from './lib/native';
 import { parseMediaName, naturalSort, buildTimeline } from './lib/matching';
 import { exportCapCutDraft, exportSrtCsv, importTemplateFromFolder, simulateExportWithMockTemplate, ValidationReport } from './lib/export';
 import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal, frameDims } from './lib/render';
+import { SourceWindow } from './lib/exportsources';
+import { FramePool, canRenderInParallel, workerCount } from './lib/exportpool';
 import { catalogFor } from './lib/animations';
 import { composeProject, buildRenderCtx, templatePhotoIds, findMedia } from './lib/compose';
 import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUDIO_MIX } from './lib/audiomix';
@@ -1253,59 +1255,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     onProgress(0.02, 'Collecting media…');
     const blobs = await collectMediaBlobs(project);
 
-    // Decode images to bitmaps (one per unique image clip), pre-scaled with
-    // high-quality resampling to what the frame needs (1.6× cover, room for
-    // camera moves). Huge photos then cost a fraction of the memory, every
-    // frame draws faster, and moving images don't shimmer.
-    onProgress(0.05, 'Decoding images…');
+    // Images are NOT decoded up front any more: a moving window loads only the
+    // few around the frame being drawn (pre-scaled, colour grade baked in).
+    // Template uploads ('blob:…') join the same pool of sources.
     const { w: outW, h: outH } = frameDims(settings.resolution, settings.aspectRatio);
-    const decodeFor = async (blob: Blob): Promise<ImageBitmap> => {
-      const full = await createImageBitmap(blob);
-      const f = Math.max(outW / full.width, outH / full.height) * 1.6;
-      if (f >= 1) return full;
+    for (const id of templatePhotoIds(project)) {
+      if (blobs.has(id)) continue;
       try {
-        const small = await createImageBitmap(full, { resizeWidth: Math.max(2, Math.round(full.width * f)), resizeHeight: Math.max(2, Math.round(full.height * f)), resizeQuality: 'high' } as any);
-        full.close();
-        return small;
-      } catch { return full; }
-    };
+        if (id.startsWith('blob:')) { const b = await getBlob(id.slice(5)); if (b) blobs.set(id, b); }
+      } catch { /* missing upload */ }
+    }
     const imageBitmaps = new Map<string, DrawSource>();
     const videoElements = new Map<string, HTMLVideoElement>();
     const tempUrls: string[] = [];
     const seen = new Set<string>();
     for (const clip of project.clips) {
-      if (seen.has(clip.media.id)) continue;
+      if (clip.isImage || seen.has(clip.media.id)) continue;
       seen.add(clip.media.id);
       const blob = blobs.get(clip.media.id);
       if (!blob) continue;
-      if (clip.isImage) {
-        try {
-          const bmp = await decodeFor(blob);
-          imageBitmaps.set(clip.media.id, bmp);
-        } catch { /* skip undecodable image */ }
-      } else {
-        const url = URL.createObjectURL(blob);
-        tempUrls.push(url);
-        const v = document.createElement('video');
-        v.muted = true; v.preload = 'auto'; v.src = url;
-        await new Promise<void>((resolve) => {
-          v.onloadeddata = () => resolve();
-          v.onerror = () => resolve();
-          setTimeout(resolve, 3000);
-        });
-        videoElements.set(clip.media.id, v);
-      }
-    }
-
-    // Images picked for template photo slots (other images / uploads).
-    for (const id of templatePhotoIds(project)) {
-      if (imageBitmaps.has(id) || videoElements.has(id)) continue;
-      try {
-        let blob: Blob | null = null;
-        if (id.startsWith('blob:')) blob = (await getBlob(id.slice(5))) || null;
-        else { const m = findMedia(project, id); if (m && m.kind === 'image') blob = blobs.get(id) || null; }
-        if (blob) imageBitmaps.set(id, await decodeFor(blob));
-      } catch { /* undecodable */ }
+      const url = URL.createObjectURL(blob);
+      tempUrls.push(url);
+      const v = document.createElement('video');
+      v.muted = true; v.preload = 'auto'; v.src = url;
+      await new Promise<void>((resolve) => {
+        v.onloadeddata = () => resolve();
+        v.onerror = () => resolve();
+        setTimeout(resolve, 3000);
+      });
+      videoElements.set(clip.media.id, v);
     }
 
     // Decode all audio parts into a single buffer.
@@ -1335,9 +1313,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const duckEnv = duckEnvelope(project.transcript || [], comp.remap, mix.duckStrength, mix.duck && !!music);
     if (!comp.remap.identity) addLog(`Silence remover: ${(project.audioDuration - comp.remap.outDuration).toFixed(1)}s of pauses cut.`);
 
+    // Pictures for frames drawn on this thread (projects with video clips, or no workers).
+    const win = new SourceWindow(project, blobs, outW, outH, comp.hooks.filterFor);
+    let pool: FramePool | null = null;
+    const presets = appSettingsRef.current?.captionPresets || [];
     try {
       const blob = await renderVideoToMp4({
-        renderCtxFactory: (getSource, W, H) => buildRenderCtx(project, comp, getSource, W, H),
+        renderCtxFactory: (getSource, W, H) => {
+          const rc = buildRenderCtx(project, comp, (id) => win.get(id) || getSource(id), W, H);
+          const orig = rc.filterFor;
+          if (orig) rc.filterFor = (id, src) => (win.isBaked(id) ? 'none' : orig(id, src));
+          return rc;
+        },
+        beforeFrame: (t) => win.ensure(t),
+        // Image-only projects: draw frames on several CPU cores at once.
+        frameSourceFactory: canRenderInParallel(project) ? async (totalFrames, W, H, fps) => {
+          const n = workerCount();
+          try {
+            onProgress(0.13, `Starting ${n} render workers…`);
+            pool = new FramePool(totalFrames, W * H > 2_100_000 ? 4 : 8);
+            await pool.start(n, { project, presets, blobs, W, H, fps });
+            addLog(`Export: drawing frames on ${n} CPU core${n > 1 ? 's' : ''} in parallel.`);
+            return pool;
+          } catch (e: any) {
+            addLog(`Parallel export not available (${e?.message || e}) — using one core.`, 'warn');
+            (pool as FramePool | null)?.dispose(); pool = null;
+            return null;
+          }
+        } : undefined,
+        onStats: (st) => addLog(`Export speed: ${st.fps.toFixed(0)} frames/s · ${st.frames} frames in ${st.seconds.toFixed(0)} s · ${st.parallel ? 'multi-core' : 'single-core'} drawing · ${st.encoder} H.264 encoder.`),
         remap: comp.remap,
         mixerFactory: (audioBuffer || music) ? (sampleRate, channels) => new AudioMixer({
           voice: audioBuffer, sampleRate, channels, mix, remap: comp.remap, music, duckEnv, sfx: comp.sfx,
@@ -1358,7 +1362,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return blob;
     } finally {
       tempUrls.forEach((u) => URL.revokeObjectURL(u));
-      imageBitmaps.forEach((b) => { if ((b as any).close) (b as any).close(); });
+      win.close();
+      (pool as FramePool | null)?.dispose();
     }
   }, [currentProject, collectMediaBlobs, resolveAllAudioBlobs, addLog]);
 

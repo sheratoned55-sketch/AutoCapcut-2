@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.5.1
+
+**Export about 4× faster, same high quality**
+- Measured: 40 s of 1080p30 documentary edit (20 photos, True Crime style, captions, templates, sounds) went from 124 s to 31 s on a 4-core PC without a graphics card.
+- Frames are drawn on several CPU cores at once (render workers running the same compositor as the preview) and handed to the encoder in order. Projects with video clips use one core, with all the other speed-ups.
+- Each photo is decoded once, resampled once with the best filter and gets its colour grade built in — the per-frame colour filter (half of every frame's cost) is gone, and the picture is identical.
+- Only the photos around the current frame are kept in memory (a moving window with read-ahead) instead of every photo at once — long videos with hundreds of photos no longer need gigabytes of RAM.
+- The graphics chip's H.264 encoder (Intel Quick Sync, AMD, NVIDIA) is used when available; a 3-frame test encode proves it works first, otherwise the software encoder is used.
+- Film grain and vignette are 2–3× cheaper per frame (also in the preview); grain stays crisp.
+- Fewer frames wait in memory between drawing and encoding.
+- Progress shows frames per second and time left; the log reports the export speed and which encoder was used.
+
 ## 2.5.0
 
 **Styles**

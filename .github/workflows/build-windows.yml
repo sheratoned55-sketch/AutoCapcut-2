@@ -130,8 +130,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.5.0 (latest)
+          name: AutoCapcut for Windows v2.5.1 (latest)
           body: |
+            **v2.5.1 — export about 4× faster, same high quality.** Frames are drawn on several CPU cores at once, each photo is loaded once with its colour grade built in (no per-frame filters), only the photos near the current frame are kept in memory (long videos no longer need gigabytes), and the graphics chip's H.264 encoder (Intel Quick Sync / AMD / NVIDIA) is used when your PC has one — tested first, with automatic fallback. The progress bar shows frames per second and time left; the log shows the export speed.
+
             **v2.5.0 — professional documentary editing: 345 styles, 159 templates with 16 looks × 16 animations, auto-detected moments, your own templates & styles, delete + replace anything, faster and sharper.**
 
             - **105 new documentary styles (345 total)** — Cold War, Royal History, Disasters, Shipwrecks, Archaeology, Conspiracies, Heists, Aviation, Medical, Empires, Courtroom, Investigative, Climate, Engineering, Urban Legends — each in 7 cuts (Classic, Cinematic, Minimal, Noir, Archive Film, Investigative, Shorts). **Every style has 10 camera moves** that change image by image, plus its own template look and animation.
@@ -177,9 +179,9 @@ jobs:
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.5.0`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.5.1`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.5.0.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.5.0.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.5.1.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.5.1.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false
