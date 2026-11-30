@@ -116,6 +116,34 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      # Branch (test) builds also go to ONE rolling pre-release, 'test-build' —
+      # Releases storage is separate from the Actions artifact quota, so the
+      # download link works even when artifact storage is full.
+      - name: Clear previous test-build release
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: gh release delete test-build --yes --cleanup-tag || true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read app version
+        id: ver
+        shell: bash
+        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish test build (branch builds)
+        if: github.ref != 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test-build
+          target_commitish: ${{ github.sha }}
+          name: AutoCapcut for Windows v${{ steps.ver.outputs.v }} (test build)
+          prerelease: true
+          body: |
+            Test build of **v${{ steps.ver.outputs.v }}** from branch `${{ github.ref_name }}` (commit ${{ github.sha }}).
+            Download **AutoCapcut-Setup-${{ steps.ver.outputs.v }}.exe** (installer) or **AutoCapcut-Portable-${{ steps.ver.outputs.v }}.exe** (no install). The status bar shows **v${{ steps.ver.outputs.v }}**. See CHANGELOG.md for what's new.
+          files: release/*.exe
+
       # Remove the previous 'latest' release first so old version files don't
       # pile up next to the new ones on the Releases page.
       - name: Clear previous 'latest' release
