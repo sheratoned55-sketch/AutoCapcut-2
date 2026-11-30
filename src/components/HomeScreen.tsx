@@ -6,6 +6,7 @@ import { AutoEditWizard } from './AutoEditWizard';
 import { TemplateGrid } from './nle/TemplateTab';
 import { Btn, IconBtn, Modal, Select, Toggle, useT, fmtTime } from './ui';
 import { formatBytes } from '../lib/render';
+import { nativeSelfTest, SelfTestResult } from '../lib/native';
 
 export function HomeScreen() {
   const store = useStore();
@@ -60,7 +61,7 @@ export function HomeScreen() {
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Card primary icon={<Wand2 size={20} />} title={t('Create from Audio (Auto)')} desc="One-Click Auto Edit: drop your voiceover, get a finished edit." onClick={() => setWizard({})} />
           <Card icon={<FolderInput size={20} />} title={t('Create from My Media')} desc="Script + numbered images/videos, matched to your audio." onClick={() => setShowNew(true)} />
-          <Card icon={<LayoutTemplate size={20} />} title={t('Templates Gallery')} desc="32 animated templates — story, documentary, motion & callouts. Hover to preview." onClick={() => setGallery(true)} />
+          <Card icon={<LayoutTemplate size={20} />} title={t('Templates Gallery')} desc="159 animated templates — 24 Documentary Pro, 33 photo templates where you pick the images, titles, lower thirds, callouts, data & story. 16 looks × 16 animations. Hover to preview." onClick={() => setGallery(true)} />
           <Card icon={<FolderOpen size={20} />} title={t('My Projects')} desc={`${projects.length} project${projects.length === 1 ? '' : 's'} on this PC.`} onClick={() => listRef.current?.scrollIntoView({ behavior: 'smooth' })} />
         </section>
 
@@ -153,6 +154,40 @@ export function HomeScreen() {
   );
 }
 
+const ENGINE_NAME: Record<string, string> = { fast: 'Fast (AVX2)', proven: 'Classic (v1.7.3 build)', compat: 'Compatible (older CPUs)' };
+
+/** One click shows whether the offline engine runs on this PC — and why not. */
+function EngineTest() {
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<SelfTestResult | null | 'web'>(null);
+  const run = async () => {
+    setBusy(true);
+    try { const r = await nativeSelfTest(); setRes(r || 'web'); }
+    catch (e: any) { setRes({ ok: false, results: [], error: e?.message || String(e) }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div data-qa="engine-test" className="rounded border border-ink-700 bg-ink-900 p-2.5 space-y-1.5">
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-ink-200 flex-1">Offline engine check</span>
+        <Btn size="sm" variant="subtle" onClick={run} disabled={busy}>{busy ? 'Testing…' : 'Test offline engine'}</Btn>
+      </div>
+      {res === 'web' && <p className="text-2xs text-ink-400">The fast offline engine is part of the desktop app (this is the browser version).</p>}
+      {res && res !== 'web' && (
+        <div className="text-2xs space-y-0.5">
+          {res.error && <p className="text-red-300">{res.error}</p>}
+          {res.results.map((r) => (
+            <p key={r.variant} className={r.ok ? 'text-emerald-300' : 'text-amber-300'}>
+              {r.ok ? '✓' : '✗'} {ENGINE_NAME[r.variant] || r.variant}: {r.ok ? `works (${((r.ms || 0) / 1000).toFixed(1)} s)` : r.error}
+            </p>
+          ))}
+          <p className="text-ink-400">{res.ok ? 'Transcription will use the working engine automatically.' : 'No engine build runs on this PC — the slower in-browser engine is used, or switch to Online above.'}{res.cpu ? ` CPU: ${res.cpu} (${res.cpus} threads).` : ''}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SettingsModal({ onClose }: { onClose: () => void }) {
   const store = useStore();
   const s = store.settings || { draftsRootPath: '', username: '' };
@@ -175,6 +210,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
           <label className="block"><span className="block text-xs text-ink-200 mb-1">Groq API key (stored only on this PC)</span>
             <input className="nle-input font-mono" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="gsk_…" /></label>
         )}
+        {mode === 'offline' && <EngineTest />}
         <label className="block"><span className="block text-xs text-ink-200 mb-1">Image timing offset (seconds earlier)</span>
           <input className="nle-input" type="number" step="0.1" value={offset} onChange={(e) => setOffset(e.target.value)} /></label>
         <div className="border-t border-ink-700 pt-4 space-y-3">

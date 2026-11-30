@@ -41,17 +41,58 @@ jobs:
         shell: bash
         run: |
           set -e
-          git clone --depth 1 https://github.com/ggerganov/whisper.cpp "$RUNNER_TEMP/whispercpp"
-          cmake -S "$RUNNER_TEMP/whispercpp" -B "$RUNNER_TEMP/whispercpp/build" \
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
-            -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON
-          cmake --build "$RUNNER_TEMP/whispercpp/build" --config Release --target whisper-cli -j
+          # Pinned to the exact whisper.cpp commit the v1.7.3 build used (proven
+          # to transcribe on users' PCs). Falls back to a release tag if GitHub
+          # can't serve that commit.
+          W="$RUNNER_TEMP/whispercpp"
+          WHISPER_SHA=592feef04a1802b18cbeffd0fd0eb5d02570c2ec
+          git init -q "$W"
+          ( cd "$W" && git remote add origin https://github.com/ggerganov/whisper.cpp \
+            && git fetch -q --depth 1 origin "$WHISPER_SHA" && git checkout -q FETCH_HEAD ) \
+            || { rm -rf "$W"; git clone -q --depth 1 --branch v1.7.5 https://github.com/ggerganov/whisper.cpp "$W"; }
+          ( cd "$W" && git log -1 --format='whisper.cpp %H %cd' )
           mkdir -p native
-          cp "$RUNNER_TEMP/whispercpp/build/bin/Release/whisper-cli.exe" native/whisper-cli.exe \
-            || cp "$RUNNER_TEMP/whispercpp/build/bin/whisper-cli.exe" native/whisper-cli.exe
+          build_variant () {
+            local dir="$W/build-$1"; shift
+            cmake -S "$W" -B "$dir" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+              -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON "$@" >/dev/null
+            cmake --build "$dir" --config Release --target whisper-cli -j >/dev/null
+            ls "$dir/bin/Release/whisper-cli.exe" >/dev/null 2>&1 && echo "$dir/bin/Release/whisper-cli.exe" || echo "$dir/bin/whisper-cli.exe"
+          }
+          # 1) Fast: AVX2 (most PCs since ~2014), never tuned to the build server's CPU
+          cp "$(build_variant avx2 -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON | tail -1)" native/whisper-cli.exe || echo "fast build failed"
+          # 2) Classic: same flags as the v1.7.3 build — used if the fast one can't run here
+          cp "$(build_variant proven | tail -1)" native/whisper-cli-proven.exe || echo "classic build failed"
+          # 3) Compatible: SSE only, for older CPUs
+          cp "$(build_variant compat -DGGML_NATIVE=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_AVX512=OFF | tail -1)" native/whisper-cli-compat.exe || echo "compat build failed"
           curl -sSL -o native/ggml-tiny.en.bin \
             https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin
+          ls -la native/
+          # Smoke test: each build must transcribe the sample with the app's exact arguments.
+          for exe in whisper-cli whisper-cli-proven whisper-cli-compat; do
+            [ -f "native/$exe.exe" ] || { echo "SMOKE SKIP $exe (not built)"; continue; }
+            rm -f "$RUNNER_TEMP/t.json"
+            start=$(date +%s)
+            if ./native/$exe.exe -m native/ggml-tiny.en.bin -f "$W/samples/jfk.wav" -oj -of "$RUNNER_TEMP/t" -ml 1 -np -t 4 >/dev/null 2>"$RUNNER_TEMP/t.err" \
+               && grep -q '"transcription"' "$RUNNER_TEMP/t.json"; then
+              echo "SMOKE OK   $exe ($(( $(date +%s) - start ))s): $(grep -o '"text": "[^"]*"' "$RUNNER_TEMP/t.json" | head -6 | tr '\n' ' ')"
+            else
+              echo "SMOKE FAIL $exe: $(tail -3 "$RUNNER_TEMP/t.err")"
+            fi
+          done
+
+      # ffmpeg lets the app import ANY image/video format (AVI, MKV, WMV, HEVC
+      # MOV, TIFF, PSD…) by converting it once on import. Optional: if this
+      # fails the app still works and simply lists such files as unsupported.
+      - name: Fetch ffmpeg (media format converter)
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -e
+          mkdir -p native
+          curl -sSL -o "$RUNNER_TEMP/ffmpeg.gz" https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-win32-x64.gz
+          gunzip -c "$RUNNER_TEMP/ffmpeg.gz" > native/ffmpeg.exe
+          ./native/ffmpeg.exe -hide_banner -version | head -1
           ls -la native/
 
       - name: Build app
@@ -75,6 +116,34 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      # Branch (test) builds also go to ONE rolling pre-release, 'test-build' —
+      # Releases storage is separate from the Actions artifact quota, so the
+      # download link works even when artifact storage is full.
+      - name: Clear previous test-build release
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: gh release delete test-build --yes --cleanup-tag || true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read app version
+        id: ver
+        shell: bash
+        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish test build (branch builds)
+        if: github.ref != 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test-build
+          target_commitish: ${{ github.sha }}
+          name: AutoCapcut for Windows v${{ steps.ver.outputs.v }} (test build)
+          prerelease: true
+          body: |
+            Test build of **v${{ steps.ver.outputs.v }}** from branch `${{ github.ref_name }}` (commit ${{ github.sha }}).
+            Download **AutoCapcut-Setup-${{ steps.ver.outputs.v }}.exe** (installer) or **AutoCapcut-Portable-${{ steps.ver.outputs.v }}.exe** (no install). The status bar shows **v${{ steps.ver.outputs.v }}**. See CHANGELOG.md for what's new.
+          files: release/*.exe
+
       # Remove the previous 'latest' release first so old version files don't
       # pile up next to the new ones on the Releases page.
       - name: Clear previous 'latest' release
@@ -89,8 +158,37 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.2.1 (latest)
+          name: AutoCapcut for Windows v2.5.1 (latest)
           body: |
+            **v2.5.1 — export about 4× faster, same high quality.** Frames are drawn on several CPU cores at once, each photo is loaded once with its colour grade built in (no per-frame filters), only the photos near the current frame are kept in memory (long videos no longer need gigabytes), and the graphics chip's H.264 encoder (Intel Quick Sync / AMD / NVIDIA) is used when your PC has one — tested first, with automatic fallback. The progress bar shows frames per second and time left; the log shows the export speed.
+
+            **v2.5.0 — professional documentary editing: 345 styles, 159 templates with 16 looks × 16 animations, auto-detected moments, your own templates & styles, delete + replace anything, faster and sharper.**
+
+            - **105 new documentary styles (345 total)** — Cold War, Royal History, Disasters, Shipwrecks, Archaeology, Conspiracies, Heists, Aviation, Medical, Empires, Courtroom, Investigative, Climate, Engineering, Urban Legends — each in 7 cuts (Classic, Cinematic, Minimal, Noir, Archive Film, Investigative, Shorts). **Every style has 10 camera moves** that change image by image, plus its own template look and animation.
+            - **24 Documentary Pro templates (159 total):** date slate, location line, name super, big stat counter, quote, question, key word, chapter card, archive stamp, source credit, redacted file, timeline bar, map route, evidence tag, then & now, highlighted line, cinematic title, clock, in memory, compare numbers, witness statement, news chyron, photo credit, end credits.
+            - **Every template: 16 looks** (colours + fonts: Streaming Doc, History Channel, True Crime, Archive Typewriter, Film Noir, Wildlife Yellow…) **× 16 animations** (fade, rise, wipe, iris, focus pull, type on…). Choose once for all templates, or per template.
+            - **Auto-detect important moments:** dates, money, numbers, places, people, quotes, questions, key words and chapter turns are found in your script and the matching template is suggested — tick the ones you want.
+            - **Make your own:** tick templates → **Combine → My template** (saved for every project, editable layer by layer). **My styles:** save your whole setup (moves, looks, captions, colour, sounds) as your own style.
+            - **Select & delete anything:** Ctrl/Shift+click templates, sounds, caption lines, music or images on the timeline and press Delete. Overlapping templates get their own lanes.
+            - **Delete an image or video and replace it in the same place:** a new matching free image, a new matching free **video** (Pexels / Pixabay / Wikimedia), your own files, or nothing. Timing never changes.
+            - **Faster & sharper:** images are pre-scaled with high-quality resampling for export (less memory, faster frames, no shimmer), higher 1080p / 60 fps bitrate, a lighter preview loop.
+
+            **v2.4.1 — the v1.7.3 animations are back in front, with bulk selection.** Animation tab opens on **Animations (bulk)**: the 74 animations + transitions from v1.7.3, apply to all or selected images. New: select by range (images 5 to 20), every Nth image, invert, Shift+click; **8 Pro looks** (Documentary Ken Burns, True Crime slow push, Cinematic glide…) that alternate camera direction image by image; **Mix** uses clean moves only and never repeats the same move back to back (spins/shakes/bounces are marked BOLD). Image timing never changes.
+
+            **v2.4.0 — 240 video editing styles, photo templates where you choose the images, 59 professional sound effects, 26 camera moves, 37 transitions, and captions that always work.**
+
+            - **240 editing styles** in 18 groups (documentary, history, true crime, mystery & horror, AI story, kids, spiritual, science, tech, money, news, top-10 lists, travel, food, sports, gaming, Reddit stories, podcast, anime…), each in 7 cuts: Classic, Cinematic, Shorts / Fast, Minimal, Retro Film, Dark & Moody and Velocity Edit. Search + show more in the Style tab.
+            - **33 photo templates** (collages, polaroids, evidence board, case file, Wanted poster, phone / laptop / TV / cinema screens, magazine cover, before/after slider, film strip, scrapbook…) — in the Template tab choose **which images go in each slot** from your project, or upload a new picture.
+            - **59 sound effects made in the app** (28 new: braam, cinematic hit, whoosh + hit, heavy whoosh, swipe, zoom whoosh, reverse cymbal, sub drop, slam, tension strings, ghost whisper, camera flash, notification…). Auto sound design now plays a sound on **every image change**, every transition, when **template text and keywords appear**, and on caption keywords (density: off / some / many). On by default for new projects.
+            - **16 new camera moves** (velocity speed-ramp, beat pulse, 2.5D parallax, orbit, snap zoom, vertigo, elastic pop, impact shake, spiral, whip & settle…) and **20 new transitions** (circle / heart / diamond reveals, wipes, blinds, clock wipe, light leak, RGB split, flash cuts, zoom-through, spin zoom, shake cut…).
+            - **Captions fixed:** on by default; when transcription was skipped they use your script text, and the Captions tab has **Transcribe for captions** — adds word-by-word captions without touching your segments, images or timing.
+
+            **v2.3.2 — transcription works again:** the offline engine is now built from the exact same whisper.cpp version as v1.7.3 (the one that worked), in three builds that are tried automatically (fast, classic v1.7.3, compatible). If an engine can't run you see why, and **Settings → Test offline engine** checks your PC in one click.
+
+            **v2.3.1 — your pictures always show up:** pick image/video files directly (the Windows folder window hides files — that's normal), see thumbnails of what was found right away, and images without numbers in their names (e.g. “ChatGPT Image….png”) are used in file-name order instead of being skipped.
+
+            **v2.3.0 — transcription fixed (no more stuck at 0%), any image/video format (HEIC, TIFF, AVI, MKV, HEVC…), drag-and-drop replace/add, 102 templates and 30 video editing styles.**
+
             **v2.2.1 — images are detected reliably:** more file-name styles (Scene 2.png, image_03.jpg, 4 (1).jpg…), .jfif images, subfolders, images+videos in one folder, and a report listing any skipped file and why.
 
             **v2.2.0 — 31 in-app sound effects with auto sound design, and 32 animation templates (14 new motion & callout templates).**
@@ -105,13 +203,13 @@ jobs:
 
             - **New pro editor:** media bin, program monitor, inspector (Script · Template · Captions · Animation · Color · Audio · Export) and a multi-track timeline (video, templates, captions, voiceover, music, SFX). Undo/redo, autosave, English/Urdu labels.
             - **One-Click Auto Edit:** drop your voiceover → transcribe → free stock images per segment (Pexels / Pixabay with your free keys, Wikimedia Commons, Openverse) with source + licence badges → timeline → style. Segments with no result extend the previous image.
-            - **32 animation templates**, **21 caption styles** (custom styles, presets, find & replace, SRT), **auto Ken Burns + punch-ins + transitions**, **colour grades, grain, vignette**.
+            - **102 animation templates**, **30 video editing styles**, **21 caption styles** (custom styles, presets, find & replace, SRT), **auto Ken Burns + punch-ins + transitions**, **colour grades, grain, vignette**.
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.2.1`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.5.1`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.2.1.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.2.1.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.5.1.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.5.1.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false

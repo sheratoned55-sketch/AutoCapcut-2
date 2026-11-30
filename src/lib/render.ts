@@ -1,7 +1,7 @@
 import { Muxer, ArrayBufferTarget, StreamTarget } from 'mp4-muxer';
 import { Clip, ClipAnimationConfig, ClipTransition, VideoExportSettings, ResolutionPreset, AspectRatio, ImageFit } from '../types';
 import { computeTransform, FrameTransform, hasAnimation } from './animations';
-import { transitionLayers, transitionFlash, TRANS_NONE_ID } from './transitions';
+import { transitionLayers, transitionFlash, maskPath, TRANS_NONE_ID } from './transitions';
 
 // ─────────────────────────────────────────────────────────────────
 // Canvas renderer + standalone MP4 exporter.
@@ -17,7 +17,7 @@ import { transitionLayers, transitionFlash, TRANS_NONE_ID } from './transitions'
 export const RESOLUTIONS: Record<ResolutionPreset, { h: number; label: string; bitrate: number }> = {
   '480p': { h: 480, label: '480p', bitrate: 2_500_000 },
   '720p': { h: 720, label: '720p (HD)', bitrate: 5_000_000 },
-  '1080p': { h: 1080, label: '1080p (Full HD)', bitrate: 10_000_000 },
+  '1080p': { h: 1080, label: '1080p (Full HD)', bitrate: 12_000_000 },
   '2k': { h: 1440, label: '2K (QHD)', bitrate: 18_000_000 },
 };
 
@@ -56,7 +56,8 @@ export type DrawSource = ImageBitmap | HTMLImageElement | HTMLVideoElement | HTM
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 function srcDims(src: DrawSource): { w: number; h: number } {
-  if (src instanceof HTMLVideoElement) return { w: src.videoWidth || 1920, h: src.videoHeight || 1080 };
+  // (guarded: render workers have no HTMLVideoElement)
+  if (typeof HTMLVideoElement !== 'undefined' && src instanceof HTMLVideoElement) return { w: src.videoWidth || 1920, h: src.videoHeight || 1080 };
   if (typeof HTMLImageElement !== 'undefined' && src instanceof HTMLImageElement) {
     return { w: src.naturalWidth || 1920, h: src.naturalHeight || 1080 };
   }
@@ -200,12 +201,18 @@ export function renderTimelineFrame(ctx: Ctx2D, time: number, r: TimelineRenderC
         rotate: base.rotate + (layer.rotate || 0),
         opacity: base.opacity * layer.alpha,
       };
-      drawLayer(ctx, r, c.media.id, merged, false);
+      if (layer.mask) {
+        if (layer.mask.p <= 0) continue;
+        ctx.save(); maskPath(ctx as any, layer.mask.shape, layer.mask.p, r.W, r.H); ctx.clip();
+        drawLayer(ctx, r, c.media.id, merged, false);
+        ctx.restore();
+      } else drawLayer(ctx, r, c.media.id, merged, false);
     }
     const flash = transitionFlash(tcfg.transId, p);
     if (flash && flash.alpha > 0) {
       ctx.save(); ctx.globalAlpha = Math.min(1, flash.alpha); ctx.fillStyle = flash.color;
       if (tcfg.transId === 'film-burn') ctx.globalCompositeOperation = 'screen';
+      else if (flash.blend) ctx.globalCompositeOperation = flash.blend;
       ctx.fillRect(0, 0, r.W, r.H); ctx.restore();
     }
     r.post?.(ctx, time, clip, idx);
@@ -251,6 +258,12 @@ export interface VideoExportInput {
   remap?: { outDuration: number; outToSrc: (t: number) => number; identity: boolean };
   /** audio mixer (music, ducking, sfx, cuts); replaces the plain voice path */
   mixerFactory?: (sampleRate: number, channels: number) => { totalSamples: number; render: (o0: number, n: number) => Float32Array };
+  /** called before a frame is drawn on this thread (load images it needs); may return a promise */
+  beforeFrame?: (time: number) => Promise<void> | undefined;
+  /** frames drawn elsewhere (parallel render workers), delivered in order; null = draw here */
+  frameSourceFactory?: (totalFrames: number, W: number, H: number, fps: number) => Promise<{ next: (i: number) => Promise<any> } | null>;
+  /** export speed report */
+  onStats?: (s: { frames: number; seconds: number; fps: number; encoder: string; parallel: boolean }) => void;
 }
 
 export function webCodecsAvailable(): boolean {
@@ -258,19 +271,51 @@ export function webCodecsAvailable(): boolean {
     && typeof (globalThis as any).VideoFrame === 'function';
 }
 
-async function pickAvcCodec(width: number, height: number, fps: number, bitrate: number): Promise<string> {
+/**
+ * H.264 profile + whether the graphics chip's encoder can do it. The hardware
+ * encoder (Intel Quick Sync / AMD / NVIDIA) is many times faster and leaves the
+ * CPU free for drawing frames; the software encoder is the fallback.
+ */
+async function pickAvcCodec(width: number, height: number, fps: number, bitrate: number): Promise<{ codec: string; hw: boolean }> {
   const VE: any = (globalThis as any).VideoEncoder;
   const candidates = [
     'avc1.640034', 'avc1.640033', 'avc1.640032', 'avc1.64002a',
     'avc1.640028', 'avc1.4d0028', 'avc1.42001f',
   ];
-  for (const codec of candidates) {
-    try {
-      const support = await VE.isConfigSupported({ codec, width, height, bitrate, framerate: fps });
-      if (support?.supported) return codec;
-    } catch { /* try next */ }
+  for (const hw of [true, false]) {
+    for (const codec of candidates) {
+      try {
+        const support = await VE.isConfigSupported({ codec, width, height, bitrate, framerate: fps, ...(hw ? { hardwareAcceleration: 'prefer-hardware' } : {}) });
+        if (!support?.supported) continue;
+        // A driver can claim support and still fail: prove it with a tiny test encode.
+        if (hw && !(await probeEncode(codec, width, height, fps, bitrate))) break;
+        return { codec, hw };
+      } catch { /* try next */ }
+    }
   }
-  return 'avc1.42001f'; // baseline fallback
+  return { codec: 'avc1.42001f', hw: false }; // baseline fallback
+}
+
+/** Encode 3 frames with the hardware encoder; true when it produced output without errors. */
+async function probeEncode(codec: string, width: number, height: number, fps: number, bitrate: number): Promise<boolean> {
+  const VE: any = (globalThis as any).VideoEncoder;
+  const VF: any = (globalThis as any).VideoFrame;
+  if (typeof OffscreenCanvas === 'undefined') return true;
+  let ok = false, failed = false;
+  try {
+    const enc = new VE({ output: () => { ok = true; }, error: () => { failed = true; } });
+    enc.configure({ codec, width, height, bitrate, framerate: fps, hardwareAcceleration: 'prefer-hardware' });
+    const cv = new OffscreenCanvas(width, height);
+    const g = cv.getContext('2d')!;
+    for (let i = 0; i < 3; i++) {
+      g.fillStyle = `hsl(${i * 90},60%,50%)`; g.fillRect(0, 0, width, height);
+      const f = new VF(cv, { timestamp: i * 33333, duration: 33333 });
+      enc.encode(f, { keyFrame: i === 0 }); f.close();
+    }
+    await Promise.race([enc.flush(), new Promise((r) => setTimeout(r, 4000))]);
+    try { enc.close(); } catch { /* closed */ }
+  } catch { return false; }
+  return ok && !failed;
 }
 
 function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
@@ -315,6 +360,10 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
     : Object.assign(document.createElement('canvas'), { width: W, height: H });
   // alpha:false lets the compositor skip per-pixel blending work — faster.
   const ctx = canvas.getContext('2d', { alpha: false }) as Ctx2D;
+  // photos are pre-resampled once with the best filter; per frame, bilinear +
+  // mipmaps ('medium') is just as sharp at these ratios and twice as fast
+  (ctx as any).imageSmoothingEnabled = true;
+  (ctx as any).imageSmoothingQuality = 'medium';
   if (!ctx) throw new Error('Could not create a 2D canvas context for rendering.');
 
   // Audio config
@@ -363,14 +412,25 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
   // Encoders
   const VideoEncoderCtor: any = (globalThis as any).VideoEncoder;
   const VideoFrameCtor: any = (globalThis as any).VideoFrame;
-  const codec = await pickAvcCodec(W, H, fps, res.bitrate);
+  // 60 fps needs ~1.5× the bits of 30 fps for the same per-frame quality
+  const bitrate = Math.round(res.bitrate * (fps > 30 ? 1.5 : 1));
+  const picked = await pickAvcCodec(W, H, fps, bitrate);
+  const codec = picked.codec;
 
   let encoderError: any = null;
   const videoEncoder = new VideoEncoderCtor({
     output: (chunk: any, meta: any) => muxer.addVideoChunk(chunk, meta),
     error: (e: any) => { encoderError = e; },
   });
-  videoEncoder.configure({ codec, width: W, height: H, bitrate: res.bitrate, framerate: fps });
+  let hwUsed = picked.hw;
+  try {
+    videoEncoder.configure({ codec, width: W, height: H, bitrate, framerate: fps, latencyMode: 'quality', ...(picked.hw ? { hardwareAcceleration: 'prefer-hardware' } : {}) });
+  } catch {
+    hwUsed = false;
+    videoEncoder.configure({ codec, width: W, height: H, bitrate, framerate: fps, latencyMode: 'quality' });
+  }
+
+  const frameSource = input.frameSourceFactory ? await input.frameSourceFactory(totalFrames, W, H, fps) : null;
 
   // Source provider for the unified renderer.
   const getSource = (mediaId: string): DrawSource | null =>
@@ -382,39 +442,54 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
   // ── Video frames ──
   const frameDurUs = 1_000_000 / fps;
   let lastYield = performance.now();
+  const stats = { render: 0, encode: 0, drain: 0, seek: 0, yield: 0, t0: performance.now() };
   for (let i = 0; i < totalFrames; i++) {
     if (encoderError) throw new Error(`Video encoder error: ${encoderError.message || encoderError}`);
 
-    const time = remap ? remap.outToSrc(i / fps) : i / fps;
-    // Seek the current clip's video (if any) so it shows the right frame.
-    const cur = clipAt(clips, time);
-    if (cur && !cur.isImage) {
-      const v = videoElements?.get(cur.media.id);
-      if (v) {
-        const seekTarget = cur.sourceTrimStart + (time - cur.start);
-        if (Math.abs(v.currentTime - seekTarget) > 0.06) await seekVideo(v, seekTarget);
+    let frame: any;
+    const r0 = performance.now();
+    if (frameSource) {
+      frame = await frameSource.next(i);
+    } else {
+      const time = remap ? remap.outToSrc(i / fps) : i / fps;
+      // Seek the current clip's video (if any) so it shows the right frame.
+      const cur = clipAt(clips, time);
+      if (cur && !cur.isImage) {
+        const v = videoElements?.get(cur.media.id);
+        if (v) {
+          const seekTarget = cur.sourceTrimStart + (time - cur.start);
+          if (Math.abs(v.currentTime - seekTarget) > 0.06) { const s0 = performance.now(); await seekVideo(v, seekTarget); stats.seek += performance.now() - s0; }
+        }
       }
+      const pf = input.beforeFrame?.(time);
+      if (pf) await pf;
+      renderTimelineFrame(ctx, time, renderCtx);
+      frame = new VideoFrameCtor(canvas, { timestamp: Math.round(i * frameDurUs), duration: Math.round(frameDurUs) });
     }
+    const r1 = performance.now();
+    stats.render += r1 - r0;
 
-    renderTimelineFrame(ctx, time, renderCtx);
-
-    const frame = new VideoFrameCtor(canvas, { timestamp: Math.round(i * frameDurUs), duration: Math.round(frameDurUs) });
     // Keyframe every 2s for good seeking without bloating size.
     videoEncoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
     frame.close();
+    stats.encode += performance.now() - r1;
 
     // Backpressure: let the encoder drain if its queue grows too deep.
-    if (videoEncoder.encodeQueueSize > 30) {
-      while (videoEncoder.encodeQueueSize > 10) {
+    if (videoEncoder.encodeQueueSize > 16) {
+      const d0 = performance.now();
+      while (videoEncoder.encodeQueueSize > 8) {
         await new Promise((r) => setTimeout(r));
         checkCancel();
       }
+      stats.drain += performance.now() - d0;
     }
     // Yield roughly every 120ms of wall-clock so the UI/progress stay live
     // without the per-frame await overhead that made exports crawl.
     const now = performance.now();
     if (now - lastYield > 120) {
-      report((i / totalFrames) * 0.8, `Rendering video — frame ${i + 1}/${totalFrames}`);
+      const el = (now - stats.t0) / 1000, rate = (i + 1) / Math.max(0.001, el);
+      const left = Math.max(0, Math.round((totalFrames - i - 1) / rate));
+      report((i / totalFrames) * 0.8, `Rendering video — frame ${i + 1}/${totalFrames} · ${rate.toFixed(0)} fps · ~${left >= 60 ? `${Math.floor(left / 60)} min ${left % 60}s` : `${left}s`} left`);
       await new Promise((r) => setTimeout(r));
       checkCancel();
       // Flush queued disk writes so streamed chunks don't pile up in memory
@@ -423,7 +498,10 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
       lastYield = performance.now();
     }
   }
-  await videoEncoder.flush();
+  { const f0 = performance.now(); await videoEncoder.flush(); stats.drain += performance.now() - f0; }
+  const secs = (performance.now() - stats.t0) / 1000;
+  console.info('[export-stats]', JSON.stringify({ frames: totalFrames, W, H, codec, hw: hwUsed, parallel: !!frameSource, ms: Math.round(secs * 1000), render: Math.round(stats.render), encodeCall: Math.round(stats.encode), drain: Math.round(stats.drain), seek: Math.round(stats.seek) }));
+  input.onStats?.({ frames: totalFrames, seconds: secs, fps: totalFrames / Math.max(0.001, secs), encoder: hwUsed ? 'hardware' : 'software', parallel: !!frameSource });
   if (streaming) await Promise.all(pendingWrites.splice(0));
   report(0.85, 'Video track done');
 

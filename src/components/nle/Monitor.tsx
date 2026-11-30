@@ -4,7 +4,7 @@ import { useStore } from '../../store';
 import { Clip, Project } from '../../types';
 import { buildPartOffsets } from '../../lib/audio';
 import { frameDims, renderTimelineFrame, clipAt, type DrawSource } from '../../lib/render';
-import { composeProject, buildRenderCtx } from '../../lib/compose';
+import { composeProject, buildRenderCtx, templatePhotoIds, findMedia } from '../../lib/compose';
 import { duckEnvelope, synthSfx, TimeRemap, DEFAULT_AUDIO_MIX, SfxKind } from '../../lib/audiomix';
 import { resolveMediaBlob } from '../EditorScreen';
 import { usePlayhead } from './playhead';
@@ -34,7 +34,7 @@ export function Monitor() {
   // Compose (memoised on the parts of the project that affect rendering).
   const comp = useMemo(() => composeProject(project, store.settings?.captionPresets || []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [project.clips, project.transcript, project.segments, project.captions, project.templateInstances, project.grade, project.autoAnimation, project.audioMix, project.silence, project.transitions, store.settings?.captionPresets]);
+    [project.clips, project.transcript, project.segments, project.captions, project.templateInstances, project.grade, project.autoAnimation, project.audioMix, project.silence, project.transitions, project.templateLook, store.settings?.captionPresets]);
   const srcRemap = useMemo(() => new TimeRemap(project.audioDuration || 0), [project.audioDuration]);
   const mix = { ...DEFAULT_AUDIO_MIX, ...(project.audioMix || {}), sfx: { ...DEFAULT_AUDIO_MIX.sfx, ...(project.audioMix?.sfx || {}) } };
   const duck = useMemo(() => duckEnvelope(project.transcript || [], srcRemap, mix.duckStrength, mix.duck),
@@ -46,6 +46,7 @@ export function Monitor() {
   const dirtyRef = useRef(true);
   const projRef = useRef<Project>(project); projRef.current = project;
   const compRef = useRef(comp); compRef.current = comp;
+  const rcCache = useRef<{ p: Project; comp: typeof comp; w: number; h: number; ctx: ReturnType<typeof buildRenderCtx> } | null>(null);
   useEffect(() => { dirtyRef.current = true; }, [comp, project.clipAnimations, project.videoExport, W, H]);
 
   // ─── Bitmaps: windowed, downscaled decode (low RAM) ───
@@ -58,18 +59,26 @@ export function Monitor() {
     const idx = cur ? clips.indexOf(cur) : 0;
     const want = new Set<string>();
     for (let k = Math.max(0, idx - 2); k <= Math.min(clips.length - 1, idx + 4); k++) if (clips[k].isImage) want.add(clips[k].media.id);
-    // templates may reference the clip after the current one too — covered by idx+4
+    // templates may reference the clip after the current one too — covered by idx+4;
+    // photo slots of nearby templates can point anywhere (picked images / uploads)
+    for (const id of templatePhotoIds(projRef.current, t - 1, t + 6)) {
+      const m = id.startsWith('blob:') ? null : findMedia(projRef.current, id);
+      if (id.startsWith('blob:') || (m && m.kind === 'image')) want.add(id);
+    }
     for (const [id, bmp] of cache.current) {
       if (!want.has(id) && cache.current.size > 10) { (bmp as any).close?.(); cache.current.delete(id); }
     }
     for (const id of want) {
       if (cache.current.has(id) || loading.current.has(id)) continue;
-      const clip = clips.find((c) => c.media.id === id)!;
+      const media = id.startsWith('blob:') ? null : findMedia(projRef.current, id);
+      if (!media && !id.startsWith('blob:')) continue;
       loading.current.add(id);
-      resolveMediaBlob(projRef.current, clip.media).then(async (blob) => {
+      const blobP: Promise<Blob | null> = media ? resolveMediaBlob(projRef.current, media)
+        : import('../../lib/db').then(async ({ getBlob }) => (await getBlob(id.slice(5))) || null);
+      blobP.then(async (blob) => {
         if (!blob) return;
         try {
-          const bmp = await createImageBitmap(blob, { resizeWidth: Math.max(W, H) * 1.25 | 0, resizeQuality: 'medium' } as any);
+          const bmp = await createImageBitmap(blob, { resizeWidth: Math.max(W, H) * 1.25 | 0, resizeQuality: 'high' } as any);
           cache.current.set(id, bmp);
           dirtyRef.current = true;
         } catch { /* undecodable */ }
@@ -79,11 +88,11 @@ export function Monitor() {
   useEffect(() => () => { cache.current.forEach((b) => (b as any).close?.()); cache.current.clear(); }, [project.id]);
   // Clips changed (auto build, re-fetch, replace) → reload sources around the playhead.
   useEffect(() => {
-    const ids = new Set(project.clips.map((c) => c.media.id));
+    const ids = new Set([...project.clips.map((c) => c.media.id), ...templatePhotoIds(project)]);
     for (const [id, b] of cache.current) if (!ids.has(id)) { (b as any).close?.(); cache.current.delete(id); }
     ensureAround(timeRef.current);
     dirtyRef.current = true;
-  }, [project.clips, ensureAround]);
+  }, [project.clips, project.templateInstances, ensureAround]);
 
   // ─── Audio parts ───
   const partDurations = project.audioPartDurations?.length ? project.audioPartDurations : [project.audioDuration];
@@ -254,9 +263,18 @@ export function Monitor() {
         if (now - lastLabel > 200) { lastLabel = now; setTimeLabel(t); }
       } else lastT = timeRef.current;
       const vActive = videoRef.current && !videoRef.current.paused;
-      if (dirtyRef.current || vActive || compRef.current.hooks.motion) {
+      // Draw only when something changed (time moved, edit, new image) or a video is
+      // playing — an idle editor uses ~0% CPU (frees the CPU for transcription/export).
+      if (dirtyRef.current || vActive) {
         const p = projRef.current;
-        if (p.clips.length) renderTimelineFrame(ctx, timeRef.current, buildRenderCtx(p, compRef.current, getSource, canvas.width, canvas.height));
+        if (p.clips.length) {
+          // build the render context only when the project / size changed — not every frame
+          const rc = rcCache.current;
+          if (!rc || rc.p !== p || rc.comp !== compRef.current || rc.w !== canvas.width || rc.h !== canvas.height) {
+            rcCache.current = { p, comp: compRef.current, w: canvas.width, h: canvas.height, ctx: buildRenderCtx(p, compRef.current, getSource, canvas.width, canvas.height) };
+          }
+          renderTimelineFrame(ctx, timeRef.current, rcCache.current!.ctx);
+        }
         else { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
         dirtyRef.current = playingRef.current; // keep drawing while playing; idle frames draw once
       }

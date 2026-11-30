@@ -1,11 +1,11 @@
 // Builds the v2 render hooks (auto motion, punch-ins, grade, grain, vignette,
 // templates, captions) + the SFX event list from a project. Both the live
 // monitor and the MP4 exporter call this, so preview == export.
-import { CaptionStyleDef, Clip, ClipTransition, Project } from '../types';
+import { CaptionStyleDef, Clip, ClipTransition, MediaItem, Project, TemplateInstance } from '../types';
 import { TimelineRenderCtx, DrawSource } from './render';
 import { motionTransform, DEFAULT_AUTO_ANIM, DEFAULT_GRADE, drawGrain, drawGradeTints, drawVignette, gradeFilter, kenBurnsPlan, kenBurnsTransform, meanLuminance, punchScale } from './fx';
 import { buildCaptionLines, CapLine, drawCaptions, resolveCaptionStyle } from './captions';
-import { drawTemplate } from './templates';
+import { drawTemplate, templateDef } from './templates';
 import { TimeRemap, SfxEvent, DEFAULT_AUDIO_MIX } from './audiomix';
 import { transitionDefaultDuration } from './transitions';
 import { drawFilmFx, drawFilmFrame, hasFilm, weaveOffset } from './filmfx';
@@ -68,7 +68,9 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
   const mix = { ...DEFAULT_AUDIO_MIX, ...(project.audioMix || {}), sfx: { ...DEFAULT_AUDIO_MIX.sfx, ...(project.audioMix?.sfx || {}) } };
   const capSet = project.captions;
   const captionStyle = resolveCaptionStyle(capSet, captionPresets);
-  const captionLines = buildCaptionLines(project.transcript || [], project.segments || [], captionStyle.maxWords, capSet);
+  const hidden = capSet?.hiddenLines || [];
+  const captionLines = buildCaptionLines(project.transcript || [], project.segments || [], captionStyle.maxWords, capSet)
+    .filter((l) => !hidden.some((h) => Math.abs(h - l.start) < 0.02));
   const templates = [...(project.templateInstances || [])].sort((a, b) => a.start - b.start);
   const total = Math.max(project.audioDuration || 0, clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0));
   const remap = new TimeRemap(total, project.silence?.enabled ? project.silence.cuts : []);
@@ -82,7 +84,18 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
   const hooks: ComposeResult['hooks'] = {};
   if (plan.length) {
     const ms = aa.motionStyle || 'documentary';
-    hooks.motion = ms === 'documentary'
+    const set = (aa.motionSet || []).filter(Boolean);
+    if (set.length > 1) {
+      // a style's 10 moves, image by image (an extended image keeps its move)
+      const moveOf: number[] = [];
+      let k = -1;
+      clips.forEach((c, i) => { if (i === 0 || c.media.id !== clips[i - 1].media.id) k++; moveOf.push(k); });
+      hooks.motion = (c, idx, localT) => {
+        const m = set[(moveOf[idx] ?? idx) % set.length];
+        return m === 'documentary' ? kenBurnsTransform(plan[idx] ?? 0, localT, c.duration, aa.kenBurnsAmount)
+          : motionTransform(m, plan[idx] ?? 0, idx, localT, c.duration, aa.kenBurnsAmount);
+      };
+    } else hooks.motion = ms === 'documentary'
       ? (c, idx, localT) => kenBurnsTransform(plan[idx] ?? 0, localT, c.duration, aa.kenBurnsAmount)
       : (c, idx, localT) => motionTransform(ms, plan[idx] ?? 0, idx, localT, c.duration, aa.kenBurnsAmount);
   }
@@ -102,12 +115,18 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
   const sfx: SfxEvent[] = [];
   const effTrans = effectiveTransitions(project);
   if (mix.sfx.smart) {
-    sfx.push(...designSounds({ clips, transitions: effTrans, templates, keywordTimes: kwTimes, flavor: (mix.sfx.flavor as SoundFlavor) || flavorForPack(aa.pack) }));
+    sfx.push(...designSounds({
+      clips, transitions: effTrans, templates, keywordTimes: keywordTimes(captionLines, 1.2),
+      flavor: (mix.sfx.flavor as SoundFlavor) || flavorForPack(aa.pack),
+      everyCut: mix.sfx.everyCut, keywordDensity: mix.sfx.keywordDensity, templateText: mix.sfx.templateText,
+    }));
   } else {
   if (mix.sfx.whoosh) for (let i = 1; i < clips.length; i++) if (clips[i].segmentIndex !== clips[i - 1].segmentIndex && clips[i].media.id !== clips[i - 1].media.id) sfx.push({ time: clips[i].start, kind: mix.sfx.onCut || 'whoosh' });
   if (mix.sfx.reveal) for (const t of templates) sfx.push({ time: t.start, kind: mix.sfx.onTemplate || 'reveal' });
   if (mix.sfx.click) for (const t of kwTimes) sfx.push({ time: t, kind: mix.sfx.onKeyword || 'click' });
   }
+  const muted = mix.sfx.muted || [];
+  if (muted.length) for (let i = sfx.length - 1; i >= 0; i--) if (muted.some((m) => Math.abs(m - sfx[i].time) < 0.02)) sfx.splice(i, 1);
   for (const e of mix.sfxEvents || []) sfx.push({ time: e.time, kind: e.kind });
   sfx.sort((a, b) => a.time - b.time);
 
@@ -134,6 +153,9 @@ export function bindPost(project: Project, comp: ComposeResult, getSource: (id: 
   const clips = project.clips;
   const film = hasFilm(grade.film) ? grade.film! : null;
   if (!(grade.preset !== 'none' || Object.keys(grade.perClip || {}).length || grade.grain || grade.vignette || templates.length || capOn || film)) return undefined;
+  // Per template, once (not every frame): the clip under its start, the next
+  // distinct clip, and its photo-slot images.
+  const tplSources = templates.map((t) => templateSources(project, t));
   return (ctx, time, clip, idx) => {
     const preset = clip ? (grade.perClip?.[clip.media.id] || grade.preset) : grade.preset;
     if (preset !== 'none') drawGradeTints(ctx, preset, grade.intensity ?? 1, W, H);
@@ -141,15 +163,14 @@ export function bindPost(project: Project, comp: ComposeResult, getSource: (id: 
     if (grade.vignette) drawVignette(ctx, grade.vignetteStrength, W, H);
     if (grade.grain) drawGrain(ctx, time, grade.grainStrength, W, H);
     if (film) drawFilmFrame(ctx, time, W, H, film);
-    for (const t of templates) {
+    for (let n = 0; n < templates.length; n++) {
+      const t = templates[n];
       if (time < t.start) break;
       if (time >= t.start + t.duration) continue;
-      // sources: the clip under the template's start and the next distinct one
-      const ci = clips.findIndex((c) => t.start >= c.start && t.start < c.start + c.duration);
-      const c0 = clips[ci >= 0 ? ci : Math.max(0, idx)];
-      let c1: Clip | undefined;
-      for (let k = (ci >= 0 ? ci : idx) + 1; k < clips.length; k++) if (clips[k].media.id !== c0?.media.id) { c1 = clips[k]; break; }
-      drawTemplate(ctx, t, time, W, H, c0 ? getSource(c0.media.id) : null, c1 ? getSource(c1.media.id) : null);
+      const src = tplSources[n];
+      const c0id = src.c0 ?? (clips[Math.max(0, idx)]?.media.id || null);
+      const photos = src.slots.length ? src.slots.map((id) => (id ? getSource(id) : null)) : undefined;
+      drawTemplate(ctx, t, time, W, H, c0id ? getSource(c0id) : null, src.c1 ? getSource(src.c1) : null, photos, project.templateLook);
     }
     if (capOn) drawCaptions(ctx, time, comp.captionLines, comp.captionStyle, W, H, animate);
   };
@@ -170,4 +191,57 @@ export function buildRenderCtx(project: Project, comp: ComposeResult, getSource:
     shake: (project.grade?.film?.weave || 0) > 0 ? (t: number) => weaveOffset(t, project.grade!.film!.weave) : undefined,
     post: bindPost(project, comp, getSource, W, H),
   };
+}
+
+// ─── Template photo slots ─────────────────────────────────────
+/** A media item of this project by id (timeline clips first, then every segment's media). */
+export function findMedia(project: Project, id: string): MediaItem | null {
+  for (const c of project.clips) if (c.media.id === id) return c.media;
+  for (const sg of project.segments) for (const m of sg.matchedMedia) if (m.id === id) return m;
+  return null;
+}
+
+/** Every image in the project the user can put into a template slot (deduplicated, in timeline order). */
+export function projectImages(project: Project): MediaItem[] {
+  const seen = new Set<string>(), out: MediaItem[] = [];
+  const add = (m: MediaItem) => { if (m.kind === 'image' && !seen.has(m.id)) { seen.add(m.id); out.push(m); } };
+  project.clips.forEach((c) => add(c.media));
+  project.segments.forEach((sg) => sg.matchedMedia.forEach(add));
+  return out;
+}
+
+/**
+ * Source ids for a template's photo slots: the picked image ('blob:…' or a
+ * media id) or, when a slot is automatic, the n-th distinct clip starting at
+ * the one under the template. Empty array for templates without slots.
+ */
+export function templateSlotIds(project: Project, inst: TemplateInstance): string[] {
+  const n = templateDef(inst.templateId)?.photos || 0;
+  if (!n) return [];
+  const clips = project.clips;
+  const ci = Math.max(0, clips.findIndex((c) => inst.start >= c.start && inst.start < c.start + c.duration));
+  const auto: string[] = [];
+  for (let k = ci; k < clips.length && auto.length < n; k++) if (!auto.includes(clips[k].media.id)) auto.push(clips[k].media.id);
+  for (let k = ci - 1; k >= 0 && auto.length < n; k--) if (!auto.includes(clips[k].media.id)) auto.push(clips[k].media.id);
+  return Array.from({ length: n }, (_, i) => inst.images?.[i] || auto[i] || auto[i % Math.max(1, auto.length)] || '');
+}
+
+/** What a template draws from: the clip under its start, the next distinct clip, and its photo slots. */
+export function templateSources(project: Project, t: TemplateInstance): { c0: string | null; c1: string | null; slots: string[] } {
+  const clips = project.clips;
+  const ci = clips.findIndex((c) => t.start >= c.start && t.start < c.start + c.duration);
+  const c0 = ci >= 0 ? clips[ci].media.id : null;
+  let c1: string | null = null;
+  if (ci >= 0) for (let k = ci + 1; k < clips.length; k++) if (clips[k].media.id !== c0) { c1 = clips[k].media.id; break; }
+  return { c0, c1, slots: templateSlotIds(project, t) };
+}
+
+/** Photo-slot ids used by templates that overlap [from, to] (all when no range). */
+export function templatePhotoIds(project: Project, from = -Infinity, to = Infinity): string[] {
+  const ids = new Set<string>();
+  for (const t of project.templateInstances || []) {
+    if (t.start > to || t.start + t.duration < from) continue;
+    for (const id of templateSlotIds(project, t)) if (id) ids.add(id);
+  }
+  return [...ids];
 }

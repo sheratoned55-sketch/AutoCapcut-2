@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('autocapcut', {
   // Native offline transcription (whisper.cpp) — fast, local, free.
   nativeAvailable: () => ipcRenderer.invoke('native-available'),
   nativeTranscribe: (wavBuffer) => ipcRenderer.invoke('native-transcribe', { wavBuffer }),
+  nativeSelfTest: () => ipcRenderer.invoke('native-selftest'),
   // Video export folder (remembered across projects) + reveal in file manager.
   getExportDir: () => ipcRenderer.invoke('get-export-dir'),
   setExportDir: (dir) => ipcRenderer.invoke('set-export-dir', dir),
@@ -23,4 +24,7 @@ contextBridge.exposeInMainWorld('autocapcut', {
   exportStreamAbort: () => ipcRenderer.invoke('export-stream-abort'),
   // Free stock media search/download (allow-listed hosts only).
   netFetch: (url, headers, as) => ipcRenderer.invoke('net-fetch', { url, headers, as }),
+  // Convert any image/video format to JPG/MP4 with the bundled ffmpeg.
+  convertAvailable: () => ipcRenderer.invoke('convert-available'),
+  convertMedia: (name, data, kind) => ipcRenderer.invoke('convert-media', { name, data, kind }),
 });

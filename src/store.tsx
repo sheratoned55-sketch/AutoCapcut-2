@@ -7,13 +7,17 @@ import { transcribeOnline, onlineAvailable } from './lib/online';
 import { transcribeNative, nativeAvailable } from './lib/native';
 import { parseMediaName, naturalSort, buildTimeline } from './lib/matching';
 import { exportCapCutDraft, exportSrtCsv, importTemplateFromFolder, simulateExportWithMockTemplate, ValidationReport } from './lib/export';
-import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal } from './lib/render';
+import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal, frameDims } from './lib/render';
+import { SourceWindow } from './lib/exportsources';
+import { FramePool, canRenderInParallel, workerCount } from './lib/exportpool';
 import { catalogFor } from './lib/animations';
-import { composeProject, buildRenderCtx } from './lib/compose';
+import { composeProject, buildRenderCtx, templatePhotoIds, findMedia } from './lib/compose';
 import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUDIO_MIX } from './lib/audiomix';
+import { placeUnnumbered } from './lib/mediaorder';
 import { segmentsFromTranscript, segmentsFromTranscriptN, generateVisualBlob, pickDesign, keywordsFor, VISUAL_DESIGNS, VisualDesignId } from './lib/visuals';
-import { searchStock, downloadStock, toMediaSource, queriesFor, StockResult } from './lib/stock';
+import { searchStock, downloadStock, toMediaSource, queriesFor, StockResult, searchStockVideo, downloadStockVideo } from './lib/stock';
 import { videoStyle, buildAutoTemplates } from './lib/videostyles';
+import { isConvertibleImage, isConvertibleVideo, convertMedia, probeVideo } from './lib/convert';
 
 export interface VideoExportState {
   active: boolean;
@@ -54,6 +58,9 @@ interface StoreContextValue {
   retimeSegments: (segments: Segment[]) => Promise<void>;
   runPipeline: () => Promise<void>;
   skipTranscription: () => void;
+  /** Transcribe the voiceover for captions only — segments, media and timing are left exactly as they are. */
+  transcribeForCaptions: () => Promise<boolean>;
+  captionJob: { message: string; progress: number } | null;
   reconnectFolders: () => Promise<void>;
   exportDraft: (draftsRoot: string, template: CapCutTemplate | null) => Promise<{ blob: Blob; report: ValidationReport; draftMeta: any }>;
   exportFallback: () => Promise<Blob>;
@@ -62,7 +69,7 @@ interface StoreContextValue {
   setClipAnimation: (mediaId: string, slot: AnimCategory, anim: ClipAnim | null) => Promise<void>;
   applyAnimation: (slot: AnimCategory, anim: ClipAnim, mediaIds?: string[]) => Promise<void>;
   applyAnimationSequence: (items: { slot: AnimCategory; anim: ClipAnim }[], mediaIds?: string[]) => Promise<void>;
-  applyRandomAnimation: (slot: AnimCategory, base: { duration: number; fullDuration: boolean }, mediaIds?: string[]) => Promise<void>;
+  applyRandomAnimation: (slot: AnimCategory, base: { duration: number; fullDuration: boolean }, mediaIds?: string[], pool?: string[]) => Promise<void>;
   clearClipAnimations: (mediaId: string) => Promise<void>;
   clearAllAnimations: () => Promise<void>;
   toggleFavoriteAnimation: (animId: string) => Promise<void>;
@@ -116,7 +123,8 @@ interface StoreContextValue {
   cancelAutoBuild: () => void;
   dismissAutoJob: () => void;
   regenerateVisual: (segIndex: number) => Promise<void>;
-  setSegmentOwnMedia: (segIndex: number, files: File[]) => Promise<void>;
+  setSegmentOwnMedia: (segIndex: number, files: File[], mode?: 'replace' | 'append') => Promise<void>;
+  replaceMedia: (targets: { segIndex: number; mediaId: string }[], how: 'image' | 'video' | 'gap' | 'files', files?: File[]) => Promise<{ replaced: number; failed: number }>;
   removeSegmentMedia: (segIndex: number, mediaId: string) => Promise<void>;
   fillMissingWithVisuals: () => Promise<void>;
   refetchSegment: (segIndex: number, query?: string) => Promise<boolean>;
@@ -129,7 +137,7 @@ interface StoreContextValue {
 const StoreContext = createContext<StoreContextValue | null>(null);
 
 /** Project fields that count as user edits (undo/redo). */
-const EDIT_KEYS = ['name', 'segments', 'clips', 'clipAnimations', 'transitions', 'videoExport', 'captions', 'templateInstances', 'grade', 'autoAnimation', 'audioMix', 'silence', 'docStyle'];
+const EDIT_KEYS = ['name', 'segments', 'clips', 'clipAnimations', 'transitions', 'videoExport', 'captions', 'templateInstances', 'templateLook', 'grade', 'autoAnimation', 'audioMix', 'silence', 'docStyle'];
 
 export function useStore() {
   const ctx = useContext(StoreContext);
@@ -152,6 +160,11 @@ function blankProject(name: string, folders: FolderRefs): Project {
     transcript: [],
     pipelineSteps: defaultPipelineSteps(),
     processed: false,
+    // Captions on by default — they follow your voiceover word by word.
+    captions: { enabled: true, styleId: 'karaoke', animate: true },
+    // Professional sound design on by default: a sound on every image change,
+    // transition, template text and caption keyword (all made in-app).
+    audioMix: { ...DEFAULT_AUDIO_MIX, sfx: { ...DEFAULT_AUDIO_MIX.sfx, smart: true, flavor: 'documentary', everyCut: true, templateText: true, keywordDensity: 'some' } },
   };
 }
 
@@ -384,26 +397,66 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // ─── Scan media folders ──────────────────────────────────
   const [scanReport, setScanReport] = useState<ScanReport | null>(null);
+  // A report belongs to one project — don't show the last project's report on the next one.
+  const scanFor = currentProject?.id;
+  useEffect(() => { setScanReport(null); }, [scanFor]);
+  /**
+   * Make sure a picked file is usable: videos are probed (e.g. HEVC/H.265 that
+   * this PC can't decode) and anything undecodable is converted once and
+   * cached under `cacheKey`. Returns null when it can't be made usable.
+   */
+  const prepareMedia = useCallback(async (file: File, kind: 'image' | 'video', cacheKey: string, mustConvert: boolean):
+    Promise<{ file: File; kind: 'image' | 'video'; blobId?: string; converted: boolean; duration?: number } | null> => {
+    let need = mustConvert;
+    let duration: number | undefined;
+    if (!need && kind === 'video') { const pr = await probeVideo(file); duration = pr.duration; need = !pr.playable; }
+    if (!need) return { file, kind, converted: false, duration };
+    let conv = (await getBlob(cacheKey)) as File | undefined;
+    let fresh = false;
+    if (!conv) {
+      try { conv = await convertMedia(file, kind); await saveBlob(cacheKey, conv); fresh = true; }
+      catch (e: any) { addLog(`Could not convert ${file.name}: ${e.message}`, 'warn'); return null; }
+    }
+    if (kind === 'video') duration = (await probeVideo(conv)).duration;
+    return { file: conv, kind, blobId: cacheKey, converted: fresh, duration };
+  }, [addLog]);
+  /** Move the names placed by placeUnnumbered from "unnumbered" to "ordered" and count them. */
+  const noteOrdered = (report: ScanReport, items: MediaItem[], placed: string[]) => {
+    if (!placed.length) return;
+    report.ordered = [...(report.ordered || []), ...placed];
+    const done = new Set(items.filter((it) => it.unnumbered && it.segment > 0).map((it) => it.handlePath || it.name));
+    report.unnumbered = report.unnumbered.filter((p) => !done.has(p) && !done.has(p.split('/').pop() || p));
+    for (const it of items) if (it.unnumbered && it.segment > 0) { if (it.kind === 'image') report.images++; else report.videos++; }
+  };
   const scanMediaFolders = useCallback(async (project: Project): Promise<MediaItem[]> => {
     // Same matching as before (file number → segment). Additions: both folders
     // accept images AND videos, subfolders are scanned, more name styles are
     // understood, and every skipped file is reported instead of vanishing.
     const items: MediaItem[] = [];
-    const report: ScanReport = { at: Date.now(), images: 0, videos: 0, unnumbered: [], unsupported: [], noSegment: [], denied: [] };
+    const report: ScanReport = { at: Date.now(), images: 0, videos: 0, unnumbered: [], unsupported: [], noSegment: [], denied: [], converted: [], convertFailed: [] };
     const consider = async (name: string, path: string, getFile: () => Promise<File>, extra: Partial<MediaItem>) => {
       const base = path.split('/').pop() || name;
-      const img = isImageFile(base), vid = isVideoFile(base);
-      if (!img && !vid) { if (!isAudioFile(base) && !/^(desktop\.ini|thumbs\.db)$/i.test(base)) report.unsupported.push(path); return; }
+      let img = isImageFile(base), vid = isVideoFile(base);
+      const convImg = !img && isConvertibleImage(base), convVid = !vid && isConvertibleVideo(base);
+      if (!img && !vid && !convImg && !convVid) { if (!isAudioFile(base) && !/^(desktop\.ini|thumbs\.db)$/i.test(base)) report.unsupported.push(path); return; }
       const parsed = parseMediaName(base);
-      if (!parsed) { report.unnumbered.push(path); return; }
-      const file = await getFile();
+      // No number in the name → still used: placed in name order into empty segments below.
+      const unnum = !parsed ? { unnumbered: true } : {};
+      const seg = parsed ? parsed.segment : 0, sub = parsed ? parsed.subIndex : 0;
+      let file = await getFile();
+      const prep = await prepareMedia(file, (img || convImg) ? 'image' : 'video', `conv:${project.id}:${path}:${file.size}:${file.lastModified}`, !!(convImg || convVid));
+      if (!prep) { report.convertFailed!.push(path); return; }
+      if (!parsed) report.unnumbered.push(path);
+      if (prep.converted) report.converted!.push(path);
+      file = prep.file;
+      img = prep.kind === 'image'; vid = !img;
+      const over = prep.blobId ? { blobId: prep.blobId } : {};
       if (img) {
-        items.push({ id: genId(), kind: 'image', name: base, segment: parsed.segment, subIndex: parsed.subIndex, size: file.size, ...extra });
-        report.images++;
+        items.push({ id: genId(), kind: 'image', name: base, segment: seg, subIndex: sub, size: file.size, ...extra, ...over, ...unnum });
+        if (parsed) report.images++;
       } else {
-        const duration = await probeVideoDuration(file);
-        items.push({ id: genId(), kind: 'video', name: base, segment: parsed.segment, subIndex: parsed.subIndex, size: file.size, duration, ...extra });
-        report.videos++;
+        items.push({ id: genId(), kind: 'video', name: base, segment: seg, subIndex: sub, size: file.size, duration: prep.duration, ...extra, ...over, ...unnum });
+        if (parsed) report.videos++;
       }
     };
 
@@ -429,20 +482,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     if (project.segments.length) {
       const have = new Set(project.segments.map((sg) => sg.index));
-      for (const it of items) if (!have.has(it.segment)) {
+      for (const it of items) if (!it.unnumbered && !have.has(it.segment)) {
         report.noSegment.push(it.name);
         if (it.kind === 'image') report.images--; else report.videos--;
       }
+      noteOrdered(report, items, placeUnnumbered(items, project.segments.map((sg) => sg.index)));
     }
     setScanReport(report);
     const list = (a: string[]) => a.slice(0, 8).join(', ') + (a.length > 8 ? ` … +${a.length - 8} more` : '');
     addLog(`Media scan: ${report.images} image(s), ${report.videos} video(s) matched to segments.`);
     if (report.denied.length) addLog(`Could not read folder(s): ${report.denied.join(', ')} — click Reconnect (top bar) to grant access again.`, 'warn');
-    if (report.unnumbered.length) addLog(`${report.unnumbered.length} file(s) skipped — no segment number in the name (rename like 1.jpg, 2.jpg, 3-1.jpg): ${list(report.unnumbered)}`, 'warn');
+    if (report.ordered?.length) addLog(`${report.ordered.length} file(s) without a number in the name — used in name order for the empty segments: ${list(report.ordered)}`);
+    if (report.unnumbered.length && project.segments.length) addLog(`${report.unnumbered.length} file(s) without a number were not needed (every segment already has numbered media): ${list(report.unnumbered)}`, 'warn');
     if (report.unsupported.length) addLog(`${report.unsupported.length} file(s) skipped — not a supported image/video (use JPG/PNG/WEBP or MP4/MOV/WEBM): ${list(report.unsupported)}`, 'warn');
+    if (report.converted!.length) addLog(`Converted ${report.converted!.length} file(s) to a playable format: ${list(report.converted!)}`);
+    if (report.convertFailed!.length) addLog(`${report.convertFailed!.length} file(s) could not be converted (damaged, or the converter is only in the desktop app): ${list(report.convertFailed!)}`, 'warn');
     if (report.noSegment.length) addLog(`${report.noSegment.length} file(s) have numbers higher than your segments (script has ${project.segments.length}): ${list(report.noSegment)}`, 'warn');
     return items.sort(naturalSort);
-  }, [addLog]);
+  }, [addLog, prepareMedia]);
 
   // ─── Run full pipeline ───────────────────────────────────
   const runPipeline = useCallback(async () => {
@@ -510,13 +567,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const useOnline =
             settings?.transcriptionMode === 'online' && !!settings?.groqApiKey && onlineAvailable();
 
+          let engineNote = '';
           const onPartProgress = (part: number, total: number, fraction: number) => {
             started = true;
             const overall = (part + fraction) / total;
             steps[1].progress = Math.round(10 + overall * 90);
-            steps[1].message = total > 1
+            steps[1].message = (total > 1
               ? `Transcribing audio — part ${part + 1}/${total}, ${Math.round(fraction * 100)}%`
-              : `Transcribing audio — ${Math.round(fraction * 100)}%`;
+              : `Transcribing audio — ${Math.round(fraction * 100)}%`) + engineNote;
             updateProject({ pipelineSteps: [...steps] });
             if (part !== loggedPart) {
               loggedPart = part;
@@ -541,16 +599,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             let nativeDone = false;
             if (useNative) {
               try {
-                steps[1].message = 'Transcribing audio (offline, fast)…';
+                steps[1].message = 'Transcribing audio (offline engine on your PC)…';
                 await updateProject({ pipelineSteps: [...steps] });
                 addLog('Using bundled offline engine (whisper.cpp) — free, unlimited, on your PC.');
                 transcript = await transcribeNative(
                   audioBlobs, offsets, onPartProgress, () => cancelTranscribeRef.current,
+                  (engine, failed) => {
+                    addLog(`Offline engine running: ${engine} build.`);
+                    for (const f of failed) addLog(`Engine build skipped — ${f}`, 'warn');
+                  },
                 );
                 nativeDone = true;
               } catch (nativeErr: any) {
                 if (nativeErr?.name === 'TranscriptionCancelled') throw nativeErr;
-                addLog(`Fast offline engine unavailable (${nativeErr.message}); using the in-browser engine.`, 'warn');
+                addLog(`Fast offline engine failed (${nativeErr.message}); using the in-browser engine (slower). Tip: Home → Settings → “Test offline engine” shows why.`, 'warn');
+                engineNote = ' · slower in-browser engine (fast engine failed — see Logs)';
+                started = false; // show the in-browser model download progress
+                steps[1].message = `Fast engine could not run (${String(nativeErr.message).slice(0, 140)}) — switching to the slower in-browser engine…`;
+                updateProject({ pipelineSteps: [...steps] });
               }
             }
             if (!nativeDone) {
@@ -1043,17 +1109,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [persist, addLog, settings]);
 
   // Give each target image a RANDOM animation from the slot's catalog.
-  const applyRandomAnimation = useCallback(async (slot: AnimCategory, base: { duration: number; fullDuration: boolean }, mediaIds?: string[]) => {
-    const catalog = catalogFor(slot);
+  const applyRandomAnimation = useCallback(async (slot: AnimCategory, base: { duration: number; fullDuration: boolean }, mediaIds?: string[], pool?: string[]) => {
+    const all = catalogFor(slot);
+    const catalog = pool && pool.length ? all.filter((a) => pool.includes(a.id)) : all;
     if (catalog.length === 0) return;
     setCurrentProject((prev) => {
       if (!prev) return prev;
-      const targets = mediaIds && mediaIds.length > 0
-        ? mediaIds
-        : Array.from(new Set(prev.clips.filter((c) => c.isImage).map((c) => c.media.id)));
+      // Timeline order, so "never the same move twice in a row" is about what
+      // the viewer actually sees back to back.
+      const wanted = mediaIds && mediaIds.length > 0 ? new Set(mediaIds) : null;
+      const targets: string[] = [];
+      const seen = new Set<string>();
+      for (const c of prev.clips) {
+        if (seen.has(c.media.id)) continue;
+        if (wanted ? !wanted.has(c.media.id) : !c.isImage) continue;
+        seen.add(c.media.id);
+        targets.push(c.media.id);
+      }
       const map: Record<string, ClipAnimationConfig> = { ...(prev.clipAnimations || {}) };
+      let last = '';
       for (const id of targets) {
-        const pick = catalog[Math.floor(Math.random() * catalog.length)];
+        const choices = catalog.length > 1 ? catalog.filter((a) => a.id !== last) : catalog;
+        const pick = choices[Math.floor(Math.random() * choices.length)];
+        last = pick.id;
         const speed = settings?.animationSpeeds?.[pick.id] ?? 1;
         const cfg: ClipAnimationConfig = { ...(map[id] || {}) };
         cfg[slot] = { animId: pick.id, duration: base.duration, fullDuration: base.fullDuration, speed };
@@ -1177,34 +1255,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     onProgress(0.02, 'Collecting media…');
     const blobs = await collectMediaBlobs(project);
 
-    // Decode images to bitmaps (one per unique image clip).
-    onProgress(0.05, 'Decoding images…');
+    // Images are NOT decoded up front any more: a moving window loads only the
+    // few around the frame being drawn (pre-scaled, colour grade baked in).
+    // Template uploads ('blob:…') join the same pool of sources.
+    const { w: outW, h: outH } = frameDims(settings.resolution, settings.aspectRatio);
+    for (const id of templatePhotoIds(project)) {
+      if (blobs.has(id)) continue;
+      try {
+        if (id.startsWith('blob:')) { const b = await getBlob(id.slice(5)); if (b) blobs.set(id, b); }
+      } catch { /* missing upload */ }
+    }
     const imageBitmaps = new Map<string, DrawSource>();
     const videoElements = new Map<string, HTMLVideoElement>();
     const tempUrls: string[] = [];
     const seen = new Set<string>();
     for (const clip of project.clips) {
-      if (seen.has(clip.media.id)) continue;
+      if (clip.isImage || seen.has(clip.media.id)) continue;
       seen.add(clip.media.id);
       const blob = blobs.get(clip.media.id);
       if (!blob) continue;
-      if (clip.isImage) {
-        try {
-          const bmp = await createImageBitmap(blob);
-          imageBitmaps.set(clip.media.id, bmp);
-        } catch { /* skip undecodable image */ }
-      } else {
-        const url = URL.createObjectURL(blob);
-        tempUrls.push(url);
-        const v = document.createElement('video');
-        v.muted = true; v.preload = 'auto'; v.src = url;
-        await new Promise<void>((resolve) => {
-          v.onloadeddata = () => resolve();
-          v.onerror = () => resolve();
-          setTimeout(resolve, 3000);
-        });
-        videoElements.set(clip.media.id, v);
-      }
+      const url = URL.createObjectURL(blob);
+      tempUrls.push(url);
+      const v = document.createElement('video');
+      v.muted = true; v.preload = 'auto'; v.src = url;
+      await new Promise<void>((resolve) => {
+        v.onloadeddata = () => resolve();
+        v.onerror = () => resolve();
+        setTimeout(resolve, 3000);
+      });
+      videoElements.set(clip.media.id, v);
     }
 
     // Decode all audio parts into a single buffer.
@@ -1234,9 +1313,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const duckEnv = duckEnvelope(project.transcript || [], comp.remap, mix.duckStrength, mix.duck && !!music);
     if (!comp.remap.identity) addLog(`Silence remover: ${(project.audioDuration - comp.remap.outDuration).toFixed(1)}s of pauses cut.`);
 
+    // Pictures for frames drawn on this thread (projects with video clips, or no workers).
+    const win = new SourceWindow(project, blobs, outW, outH, comp.hooks.filterFor);
+    let pool: FramePool | null = null;
+    const presets = appSettingsRef.current?.captionPresets || [];
     try {
       const blob = await renderVideoToMp4({
-        renderCtxFactory: (getSource, W, H) => buildRenderCtx(project, comp, getSource, W, H),
+        renderCtxFactory: (getSource, W, H) => {
+          const rc = buildRenderCtx(project, comp, (id) => win.get(id) || getSource(id), W, H);
+          const orig = rc.filterFor;
+          if (orig) rc.filterFor = (id, src) => (win.isBaked(id) ? 'none' : orig(id, src));
+          return rc;
+        },
+        beforeFrame: (t) => win.ensure(t),
+        // Image-only projects: draw frames on several CPU cores at once.
+        frameSourceFactory: canRenderInParallel(project) ? async (totalFrames, W, H, fps) => {
+          const n = workerCount();
+          try {
+            onProgress(0.13, `Starting ${n} render workers…`);
+            pool = new FramePool(totalFrames, W * H > 2_100_000 ? 4 : 8);
+            await pool.start(n, { project, presets, blobs, W, H, fps });
+            addLog(`Export: drawing frames on ${n} CPU core${n > 1 ? 's' : ''} in parallel.`);
+            return pool;
+          } catch (e: any) {
+            addLog(`Parallel export not available (${e?.message || e}) — using one core.`, 'warn');
+            (pool as FramePool | null)?.dispose(); pool = null;
+            return null;
+          }
+        } : undefined,
+        onStats: (st) => addLog(`Export speed: ${st.fps.toFixed(0)} frames/s · ${st.frames} frames in ${st.seconds.toFixed(0)} s · ${st.parallel ? 'multi-core' : 'single-core'} drawing · ${st.encoder} H.264 encoder.`),
         remap: comp.remap,
         mixerFactory: (audioBuffer || music) ? (sampleRate, channels) => new AudioMixer({
           voice: audioBuffer, sampleRate, channels, mix, remap: comp.remap, music, duckEnv, sfx: comp.sfx,
@@ -1257,7 +1362,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return blob;
     } finally {
       tempUrls.forEach((u) => URL.revokeObjectURL(u));
-      imageBitmaps.forEach((b) => { if ((b as any).close) (b as any).close(); });
+      win.close();
+      (pool as FramePool | null)?.dispose();
     }
   }, [currentProject, collectMediaBlobs, resolveAllAudioBlobs, addLog]);
 
@@ -1570,6 +1676,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       videoExport: cur.videoExport,
       templateStyle: cur.autoAnimation?.style,
       docStyle: cur.docStyle,
+      templateLook: cur.templateLook,
     };
     await writeSettings({ recipes: [...(appSettingsRef.current?.recipes || []), r] });
     addLog(`Saved recipe: ${r.name}`);
@@ -1587,6 +1694,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (r.videoExport) up.videoExport = r.videoExport;
     if (r.silence) up.silence = { ...r.silence, cuts: cur.silence?.cuts || [] };
     if (r.docStyle) up.docStyle = r.docStyle;
+    if (r.templateLook) up.templateLook = r.templateLook;
     await updateProject(up);
     addLog(`Applied recipe: ${r.name}`);
   }, [updateProject, addLog]);
@@ -1677,7 +1785,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       // 2) Your own media (optional folder), scanned first so it can shape the segments.
       const own = await scanMediaFolders(cur);
-      const maxNum = own.reduce((m, it) => Math.max(m, it.segment), 0);
+      const looseCount = own.filter((it) => it.unnumbered).length;
+      let maxNum = own.reduce((m, it) => Math.max(m, it.unnumbered ? 0 : it.segment), 0);
+      // Files without numbers (e.g. "ChatGPT Image….png") each get a segment too, in name order.
+      if (looseCount) maxNum = Math.max(maxNum, new Set(own.filter((it) => !it.unnumbered).map((it) => it.segment)).size + looseCount);
       // Segments: keep a pasted script's segments. No script → one segment per
       // numbered file when you gave media (1.jpg → segment 1…), else sentence groups.
       let segs: Segment[] = cur.segments;
@@ -1691,8 +1802,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           matchedMedia: [], hasVideo: false, hasImages: false, hasMedia: false,
         }));
         addLog(maxNum >= 2
-          ? `Auto mode: ${segs.length} segments — one per numbered file (${own.length} file(s) found).`
+          ? `Auto mode: ${segs.length} segments — one per media file (${own.length} file(s) found).`
           : `Auto mode: ${segs.length} segments from the transcript.`);
+      }
+      if (looseCount && !cur.segments.length) {
+        const placed = placeUnnumbered(own, segs.map((sg) => sg.index));
+        setScanReport((r) => { if (!r) return r; const c = { ...r, unnumbered: [...r.unnumbered], ordered: [...(r.ordered || [])] }; noteOrdered(c, own, placed); return c; });
+        if (placed.length) addLog(`${placed.length} file(s) without a number in the name — used in name order: ${placed.slice(0, 8).join(', ')}${placed.length > 8 ? ' …' : ''}`);
       }
       if (own.length) {
         const bySeg = new Map<number, MediaItem[]>();
@@ -1767,26 +1883,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     await rebuildWith(segs);
   }, [makeVisual, rebuildWith]);
 
-  const setSegmentOwnMedia = useCallback(async (segIndex: number, files: File[]) => {
+  const setSegmentOwnMedia = useCallback(async (segIndex: number, files: File[], mode: 'replace' | 'append' = 'replace') => {
     const cur = latestRef.current;
     if (!cur || !files.length) return;
     const i = cur.segments.findIndex((s2) => s2.index === segIndex);
     if (i < 0) return;
+    const keep = mode === 'append' ? cur.segments[i].matchedMedia : [];
     const items: MediaItem[] = [];
+    const skipped: string[] = [];
     for (let k = 0; k < files.length; k++) {
       const f = files[k];
-      const kind = isVideoFile(f.name) ? 'video' : isImageFile(f.name) ? 'image' : null;
-      if (!kind) continue;
+      const kind = isVideoFile(f.name) || isConvertibleVideo(f.name) ? 'video' : isImageFile(f.name) || isConvertibleImage(f.name) ? 'image' : null;
+      if (!kind) { skipped.push(f.name); continue; }
       const id = genId();
-      await saveBlob(id, f);
-      items.push({ id, kind, name: f.name, segment: segIndex, subIndex: k, blobId: id, size: f.size, duration: kind === 'video' ? await probeVideoDuration(f) : undefined });
+      const prep = await prepareMedia(f, kind, id, isConvertibleImage(f.name) || isConvertibleVideo(f.name));
+      if (!prep) { skipped.push(f.name); continue; }
+      if (!prep.blobId) await saveBlob(id, prep.file);
+      items.push({ id, kind: prep.kind, name: f.name, segment: segIndex, subIndex: keep.length + k, blobId: prep.blobId || id, size: prep.file.size, duration: prep.kind === 'video' ? prep.duration : undefined });
     }
+    if (skipped.length) addLog(`Not added (unsupported or unreadable): ${skipped.join(', ')}`, 'warn');
     if (!items.length) return;
     const segs = [...cur.segments];
-    segs[i] = withFlags(cur.segments[i], items);
+    segs[i] = withFlags(cur.segments[i], [...keep, ...items]);
     await rebuildWith(segs);
-    addLog(`Segment ${segIndex}: replaced with ${items.length} file(s) of your own.`);
-  }, [rebuildWith, addLog]);
+    addLog(`Segment ${segIndex}: ${mode === 'append' ? 'added' : 'replaced with'} ${items.length} file(s).`);
+  }, [rebuildWith, addLog, prepareMedia]);
 
   const removeSegmentMedia = useCallback(async (segIndex: number, mediaId: string) => {
     const cur = latestRef.current;
@@ -1797,6 +1918,72 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     segs[i] = withFlags(cur.segments[i], cur.segments[i].matchedMedia.filter((m) => m.id !== mediaId));
     await rebuildWith(segs);
   }, [rebuildWith]);
+
+  /**
+   * Delete media and put something else in exactly the same place: a new
+   * matching free image or video for the segment's words, the user's own files
+   * (in order), or nothing (the previous image extends, as before). Segment
+   * times never change — only what is shown inside them.
+   */
+  const replaceMedia = useCallback(async (targets: { segIndex: number; mediaId: string }[], how: 'image' | 'video' | 'gap' | 'files', files?: File[]): Promise<{ replaced: number; failed: number }> => {
+    const cur = latestRef.current;
+    if (!cur || !targets.length) return { replaced: 0, failed: 0 };
+    const segs = [...cur.segments];
+    const used = new Set<string>(segs.flatMap((sg) => sg.matchedMedia.map((m) => m.source?.fileUrl || '')).filter(Boolean));
+    const keys = { pexelsKey: appSettingsRef.current?.pexelsKey, pixabayKey: appSettingsRef.current?.pixabayKey };
+    let replaced = 0, failed = 0, fileIdx = 0;
+    for (const tg of targets) {
+      const i = segs.findIndex((x) => x.index === tg.segIndex);
+      if (i < 0) { failed++; continue; }
+      const sg = segs[i];
+      const pos = sg.matchedMedia.findIndex((m) => m.id === tg.mediaId);
+      let item: MediaItem | null = null;
+      if (how === 'image') {
+        item = await fetchStockFor(sg, cur.name, used);
+      } else if (how === 'video') {
+        for (const q of queriesFor(keywordsFor(sg, cur.name))) {
+          const list = await searchStockVideo(q, keys, undefined, used);
+          for (const r of list) {
+            try {
+              const blob = await downloadStockVideo(r);
+              used.add(r.fileUrl);
+              const id = genId();
+              const file = new File([blob], `${sg.index}.${/webm/i.test(blob.type) ? 'webm' : 'mp4'}`, { type: blob.type });
+              const prep = await prepareMedia(file, 'video', id, false);
+              if (!prep) continue;
+              if (!prep.blobId) await saveBlob(id, prep.file);
+              item = { id, kind: 'video', name: file.name, segment: sg.index, subIndex: 0, blobId: prep.blobId || id, size: prep.file.size, duration: prep.duration, width: r.width, height: r.height, source: toMediaSource(r, q) };
+              break;
+            } catch { /* next result */ }
+          }
+          if (item) break;
+        }
+      } else if (how === 'files' && files?.length) {
+        const fl = files[fileIdx++ % files.length];
+        const kind = isVideoFile(fl.name) || isConvertibleVideo(fl.name) ? 'video' : isImageFile(fl.name) || isConvertibleImage(fl.name) ? 'image' : null;
+        if (kind) {
+          const id = genId();
+          const prep = await prepareMedia(fl, kind, id, isConvertibleImage(fl.name) || isConvertibleVideo(fl.name));
+          if (prep) {
+            if (!prep.blobId) await saveBlob(id, prep.file);
+            item = { id, kind: prep.kind, name: fl.name, segment: sg.index, subIndex: 0, blobId: prep.blobId || id, size: prep.file.size, duration: prep.kind === 'video' ? prep.duration : undefined };
+          }
+        }
+      }
+      if (how !== 'gap' && !item) { failed++; continue; }
+      const media = [...sg.matchedMedia];
+      if (item) {
+        item.subIndex = pos >= 0 ? media[pos].subIndex : media.length;
+        if (pos >= 0) media[pos] = item; else media.push(item);
+      } else if (pos >= 0) media.splice(pos, 1);
+      segs[i] = withFlags(sg, media);
+      replaced++;
+    }
+    if (replaced) await rebuildWith(segs);
+    const what = how === 'image' ? 'new matching image' : how === 'video' ? 'new matching video' : how === 'files' ? 'your file' : 'nothing (previous image extends)';
+    addLog(`Replaced ${replaced} item(s) with ${what}${failed ? ` · ${failed} could not be replaced` : ''}.`, failed ? 'warn' : 'info');
+    return { replaced, failed };
+  }, [fetchStockFor, prepareMedia, rebuildWith, addLog]);
 
   const fillMissingWithVisuals = useCallback(async () => {
     const cur = latestRef.current;
@@ -1841,6 +2028,57 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return n;
   }, [fetchStockFor, rebuildWith, addLog]);
 
+  // ─── Transcribe for captions only ─────────────────────────
+  // Uses the same engines in the same order as Process (offline engine → Groq
+  // if chosen → in-browser), but only stores the words: no re-alignment, no
+  // timeline rebuild, so your segments and image timing stay untouched.
+  const [captionJob, setCaptionJob] = useState<{ message: string; progress: number } | null>(null);
+  const transcribeForCaptions = useCallback(async (): Promise<boolean> => {
+    const cur = latestRef.current;
+    if (!cur) return false;
+    cancelTranscribeRef.current = false;
+    setCaptionJob({ message: 'Loading audio…', progress: 0 });
+    try {
+      const audioBlobs = await resolveAllAudioBlobs(cur);
+      if (!audioBlobs.length) throw new Error('no voiceover audio found in this project');
+      let durations = cur.audioPartDurations;
+      if (!durations?.length || durations.length !== audioBlobs.length) durations = (await decodeAudioParts(audioBlobs)).durations;
+      const offsets = buildPartOffsets(durations);
+      const onPart = (part: number, total: number, fraction: number) =>
+        setCaptionJob({ message: `Transcribing for captions — part ${part + 1}/${total}, ${Math.round(fraction * 100)}%`, progress: (part + fraction) / total });
+      const useOnline = settings?.transcriptionMode === 'online' && !!settings?.groqApiKey && onlineAvailable();
+      let words: TranscriptWord[] | null = null;
+      if (useOnline) {
+        words = await transcribeOnline(audioBlobs, offsets, settings!.groqApiKey!, onPart, () => cancelTranscribeRef.current);
+      } else {
+        if (await nativeAvailable()) {
+          try {
+            words = await transcribeNative(audioBlobs, offsets, onPart, () => cancelTranscribeRef.current,
+              (engine, failed) => { addLog(`Captions: offline engine ${engine} build.`); for (const f of failed) addLog(`Engine build skipped — ${f}`, 'warn'); });
+          } catch (e: any) {
+            if (e?.name === 'TranscriptionCancelled') throw e;
+            addLog(`Fast offline engine failed (${e.message}); using the in-browser engine (slower).`, 'warn');
+          }
+        }
+        if (!words) {
+          words = await transcribeAudioParts(audioBlobs, offsets, (p) => setCaptionJob({ message: `Loading speech model… ${Math.round(p.progress)}%`, progress: 0 }),
+            onPart, () => cancelTranscribeRef.current);
+        }
+      }
+      if (!words.length) throw new Error('no speech was recognised');
+      const now = latestRef.current!;
+      await updateProject({ transcript: words, captions: { ...(now.captions || { styleId: 'karaoke', animate: true }), enabled: true } as any });
+      addLog(`Captions ready: ${words.length} words from your voiceover (segments and timing unchanged).`);
+      return true;
+    } catch (e: any) {
+      console.warn('transcribeForCaptions', e);
+      addLog(e?.name === 'TranscriptionCancelled' ? 'Caption transcription stopped.' : `Could not transcribe for captions: ${e.message}`, 'warn');
+      return false;
+    } finally {
+      setCaptionJob(null);
+    }
+  }, [resolveAllAudioBlobs, settings, addLog, updateProject]);
+
   /** Re-scan the media folders now (with fresh permission from this click) and report. */
   const rescanMedia = useCallback(async (): Promise<ScanReport | null> => {
     const cur = latestRef.current;
@@ -1866,6 +2104,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     closeProject,
     removeProject,
     skipTranscription,
+    transcribeForCaptions,
+    captionJob,
     updateProject,
     updateSegments,
     retimeSegments,
@@ -1916,7 +2156,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     saveCaptionPreset, deleteCaptionPreset,
     autoJob, pendingAutoBuild, queueAutoBuild, runAutoBuild, cancelAutoBuild, dismissAutoJob,
     regenerateVisual, setSegmentOwnMedia, removeSegmentMedia, fillMissingWithVisuals,
-    refetchSegment, fillMissingWithStock,
+    refetchSegment, fillMissingWithStock, replaceMedia,
     scanReport, rescanMedia,
   };
 

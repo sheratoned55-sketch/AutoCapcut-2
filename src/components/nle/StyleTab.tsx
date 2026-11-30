@@ -6,8 +6,10 @@ import { DOC_STYLES, DocStyle, applyDocStyle, styleGrade } from '../../lib/docst
 import { DEFAULT_GRADE, drawGradeTints, drawGrain, drawVignette, gradeFilter } from '../../lib/fx';
 import { NO_FILM, drawFilmFx, drawFilmFrame, weaveOffset } from '../../lib/filmfx';
 import { VIDEO_STYLES, VideoStyle, applyVideoStyle } from '../../lib/videostyles';
-import { motionTransform } from '../../lib/fx';
-import { transitionLayers } from '../../lib/transitions';
+import { motionTransform, MOTION_STYLES } from '../../lib/fx';
+import { templateLook, templateAnimName } from '../../lib/templatestyle';
+import { Save, Trash2 } from 'lucide-react';
+import { transitionLayers, maskPath } from '../../lib/transitions';
 import { drawFrame } from '../../lib/render';
 import { templateDef } from '../../lib/templates';
 import { useImageUrls } from '../EditorScreen';
@@ -73,7 +75,7 @@ function PackTile({ v, active, onApply, src }: { v: VideoStyle; active: boolean;
   const W = 208, H = 117, SHOT = 1.8, TR = Math.min(0.6, v.transitionDuration);
   const b = samplePhoto('b', 320, 180);
   return (
-    <button data-qa="video-style" onClick={onApply} title={v.desc}
+    <button data-qa="video-style" onClick={onApply} title={`${v.desc}\n\n10 camera moves: ${(v.motionSet || [v.motion]).map((m) => MOTION_STYLES.find((x) => x.id === m)?.name || m).join(' → ')}\nTemplates: ${templateLook(v.tplLook).name} look · ${templateAnimName(v.tplAnim)} animation`}
       className={`text-left rounded-md overflow-hidden border bg-ink-900 ${active ? 'border-accent ring-1 ring-accent' : 'border-ink-600 hover:border-ink-400'}`}>
       <div className="relative">
         <HoverCanvas w={W} h={H} loop={SHOT * 2} still={0.45} className="w-full h-auto block"
@@ -81,13 +83,15 @@ function PackTile({ v, active, onApply, src }: { v: VideoStyle; active: boolean;
             const shots = [src.img, b];
             const idx = t < SHOT ? 0 : 1;
             const lt = t - idx * SHOT;
-            const tf = (k: number, localT: number) => motionTransform(v.motion, k * 2, k, localT, SHOT, v.amount);
+            const tf = (k: number, localT: number) => motionTransform(v.motionSet?.[k] || v.motion, k * 2, k, localT, SHOT, v.amount);
             if (idx === 1 && lt < TR && v.transitions[0]) {
               ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
               for (const L of transitionLayers(v.transitions[0], lt / TR)) {
                 const k = L.which === 'prev' ? 0 : 1;
                 const base = tf(k, L.which === 'prev' ? SHOT : lt);
+                if (L.mask) { if (L.mask.p <= 0) continue; ctx.save(); maskPath(ctx, L.mask.shape, L.mask.p, W, H); ctx.clip(); }
                 drawFrame(ctx, shots[k] as any, { ...base, scale: base.scale * L.scale, translateX: base.translateX + L.dx, translateY: base.translateY + L.dy, rotate: base.rotate + (L.rotate || 0), opacity: L.alpha }, W, H, 'cover', false);
+                if (L.mask) ctx.restore();
               }
             } else drawFrame(ctx, shots[idx] as any, tf(idx, lt), W, H, 'cover', true);
           }} />
@@ -108,27 +112,63 @@ function VideoStyleSection({ src }: { src: { img: CanvasImageSource; w: number; 
   const [look, setLook] = useState(true);
   const [caps, setCaps] = useState(true);
   const [snd, setSnd] = useState(true);
+  const [vg, setVg] = useState('All');
+  const [q, setQ] = useState('');
+  const [shown, setShown] = useState(24);
+  const filtered = VIDEO_STYLES.filter((v) => (vg === 'All' || (v.group || 'Other') === vg)
+    && (!q.trim() || q.trim().toLowerCase().split(/\s+/).every((w) => `${v.name} ${v.group} ${v.desc}`.toLowerCase().includes(w))));
+  const vGroups = ['All', ...Array.from(new Set(VIDEO_STYLES.map((v) => v.group || 'Other')))];
   const active = project.autoAnimation?.enabled ? project.autoAnimation?.pack : undefined;
   const autoT = (project.templateInstances || []).filter((t) => t.auto);
+  const mine = store.settings?.recipes || [];
+  const [myName, setMyName] = useState('');
   return (
+    <>
+    <Section title={`My styles (${mine.length})`}>
+      <div data-qa="my-styles" className="space-y-1.5">
+        <p className="text-2xs text-ink-400">Make your own style: pick a style below, then change anything — camera moves (Animation tab), template look & animation (Template tab), captions, colour, sounds — and save it here. Saved on this PC for every project.</p>
+        <div className="flex gap-1">
+          <input className="nle-input py-1 text-xs" placeholder="Name, e.g. My crime doc" value={myName} onChange={(e) => setMyName(e.target.value)} data-qa="my-style-name" />
+          <Btn size="sm" variant="primary" data-qa="my-style-save" onClick={() => { store.saveRecipe(myName || `My style ${mine.length + 1}`); setMyName(''); }}><Save size={11} /> Save current</Btn>
+        </div>
+        {mine.map((r) => (
+          <div key={r.id} className="flex items-center gap-1.5 text-xs bg-ink-900 border border-ink-600 rounded px-2 py-1" data-qa="my-style">
+            <span className="flex-1 truncate text-ink-100">{r.name}</span>
+            <Btn size="sm" variant="subtle" onClick={() => store.applyRecipe(r.id)}>Apply</Btn>
+            <button className="text-ink-400 hover:text-red-400" title="Delete" onClick={() => store.deleteRecipe(r.id)}><Trash2 size={12} /></button>
+          </div>
+        ))}
+      </div>
+    </Section>
     <Section title="Video template style · animation & story">
       <p className="text-2xs text-ink-400">Changes how the whole video moves and is told: camera motion, transitions, punch-ins, captions and story templates (intro, chapters, labels, outro) placed on your segments. Hover to preview.</p>
       <Toggle checked={tpl} onChange={setTpl} label="Add story templates" hint="Intro, chapter cards, labels, fact boxes, outro — editable in the Template tab" />
       <Toggle checked={look} onChange={setLook} label="Use matching documentary look" />
       <Toggle checked={caps} onChange={setCaps} label="Use matching captions" />
       <Toggle checked={snd} onChange={setSnd} label="Add matching sound effects" hint="Auto sound design with this style's flavour (whooshes, impacts, pops…)" />
+      <div className="flex flex-wrap gap-1">
+        {vGroups.map((x) => (
+          <button key={x} onClick={() => { setVg(x); setShown(24); }} className={`text-2xs px-2 py-0.5 rounded-full border ${vg === x ? 'border-accent text-white bg-accent-soft' : 'border-ink-600 text-ink-300 hover:text-white'}`}>
+            {x}{x !== 'All' ? ` ${VIDEO_STYLES.filter((v) => (v.group || 'Other') === x).length}` : ` ${VIDEO_STYLES.length}`}
+          </button>
+        ))}
+      </div>
+      <input data-qa="style-search" className="nle-input py-1 text-xs" placeholder={`Search ${VIDEO_STYLES.length} editing styles… (e.g. crime, velocity, kids, retro)`} value={q} onChange={(e) => { setQ(e.target.value); setShown(24); }} />
       <div className="grid grid-cols-2 gap-1.5">
-        {VIDEO_STYLES.map((v) => (
+        {filtered.slice(0, shown).map((v) => (
           <PackTile key={v.id} v={v} src={src} active={active === v.id}
             onApply={() => store.updateProject(applyVideoStyle(project, v.id, { templates: tpl && project.processed, look, captions: caps, sounds: snd }))} />
         ))}
+        {!filtered.length && <p className="col-span-2 text-2xs text-ink-400">No styles match.</p>}
       </div>
+      {filtered.length > shown && <Btn size="sm" variant="subtle" onClick={() => setShown(shown + 24)}>Show more ({filtered.length - shown} left)</Btn>}
       {!project.processed && <p className="text-2xs text-amber-400">Story templates are placed after Process / Auto build (motion & look apply now).</p>}
       {autoT.length > 0 && (
         <p className="text-2xs text-ink-300">Placed {autoT.length} story template{autoT.length > 1 ? 's' : ''}: {[...new Set(autoT.map((t) => templateDef(t.templateId)?.name))].join(', ')}.
           <button className="ml-1 text-accent hover:text-accent-hover" onClick={() => store.updateProject({ templateInstances: (project.templateInstances || []).filter((t) => !t.auto) })}>Remove them</button></p>
       )}
     </Section>
+    </>
   );
 }
 

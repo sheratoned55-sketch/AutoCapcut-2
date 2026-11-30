@@ -2,6 +2,10 @@
 // for preview and export. Each template is a pure draw(time) function.
 import { Easing, TemplateInstance } from '../types';
 import type { DrawSource } from './render';
+import { TEMPLATES2 } from './templates2';
+import { TEMPLATES3 } from './templates3';
+import { TEMPLATES4 } from './templates4';
+import { TemplateLook, TemplateStyleChoice, templateLook, animFrame } from './templatestyle';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -15,28 +19,38 @@ export interface TemplateDrawArgs {
   t: number; dur: number;
   tx: Record<string, string>;
   curr: DrawSource | null; next: DrawSource | null;
+  /** images for the template's photo slots (user-picked, else the images under/after it) */
+  photos?: (DrawSource | null)[];
 }
 
 export interface TemplateDef {
   id: string;
   name: string;
-  group: 'Base' | 'New' | 'Motion';
+  group: string;
   defaultDuration: number;
   fields: TemplateField[];
   /** true when it covers the whole frame (preview tiles use a dim backdrop) */
   fullFrame?: boolean;
+  /** number of image slots the user can fill (Template tab → Images) */
+  photos?: number;
   draw: (a: TemplateDrawArgs) => void;
 }
 
-const SANS = '"Segoe UI", Inter, Arial, sans-serif';
-const SERIF = 'Georgia, "Times New Roman", serif';
-const IMPACT = 'Impact, "Arial Black", sans-serif';
-const MONO = '"Courier New", monospace';
-const ACCENT = '#e0b341';
-const RED = '#d7263d';
+// Live bindings: a template LOOK swaps these just before a template draws
+// (see drawTemplate), so every template follows the chosen look.
+export let SANS = '"Segoe UI", Inter, Arial, sans-serif';
+export let SERIF = 'Georgia, "Times New Roman", serif';
+export let IMPACT = 'Impact, "Arial Black", sans-serif';
+export let MONO = '"Courier New", monospace';
+export let ACCENT = '#e0b341';
+export let RED = '#d7263d';
 
-const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+function useLook(l: TemplateLook) {
+  SANS = l.sans; SERIF = l.serif; IMPACT = l.impact; MONO = l.mono; ACCENT = l.accent; RED = l.red;
+}
+
+export const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
+export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export const EASINGS: Record<Easing, (t: number) => number> = {
   linear: (t) => t,
@@ -45,11 +59,11 @@ export const EASINGS: Record<Easing, (t: number) => number> = {
   back: (t) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); },
 };
 
-function font(ctx: Ctx2D, weight: number | string, px: number, family: string, italic = false) {
+export function font(ctx: Ctx2D, weight: number | string, px: number, family: string, italic = false) {
   ctx.font = `${italic ? 'italic ' : ''}${weight} ${Math.round(px)}px ${family}`;
 }
 
-function wrap(ctx: Ctx2D, text: string, maxW: number): string[] {
+export function wrap(ctx: Ctx2D, text: string, maxW: number): string[] {
   const out: string[] = [];
   for (const para of text.split('\n')) {
     let line = '';
@@ -62,14 +76,14 @@ function wrap(ctx: Ctx2D, text: string, maxW: number): string[] {
   return out;
 }
 
-function textBlock(ctx: Ctx2D, text: string, x: number, y: number, maxW: number, lineH: number, align: CanvasTextAlign = 'left'): number {
+export function textBlock(ctx: Ctx2D, text: string, x: number, y: number, maxW: number, lineH: number, align: CanvasTextAlign = 'left'): number {
   ctx.textAlign = align;
   const lines = wrap(ctx, text, maxW);
   lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineH));
   return lines.length * lineH;
 }
 
-function rr(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number) {
+export function rr(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number) {
   const q = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + q, y); ctx.arcTo(x + w, y, x + w, y + h, q); ctx.arcTo(x + w, y + h, x, y + h, q);
@@ -82,7 +96,7 @@ function srcSize(s: DrawSource): [number, number] {
 }
 
 /** Draw a source covering a rect (cropped), optional greyscale. */
-function cover(ctx: Ctx2D, s: DrawSource | null, x: number, y: number, w: number, h: number, zoom = 1, filter = 'none') {
+export function cover(ctx: Ctx2D, s: DrawSource | null, x: number, y: number, w: number, h: number, zoom = 1, filter = 'none') {
   if (!s) { ctx.fillStyle = '#22252c'; ctx.fillRect(x, y, w, h); return; }
   const [sw, sh] = srcSize(s);
   const f = Math.max(w / sw, h / sh) * zoom;
@@ -93,7 +107,7 @@ function cover(ctx: Ctx2D, s: DrawSource | null, x: number, y: number, w: number
   ctx.restore();
 }
 
-function shadowText(ctx: Ctx2D, px: number) {
+export function shadowText(ctx: Ctx2D, px: number) {
   ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = px * 0.25; ctx.shadowOffsetY = px * 0.06;
 }
 
@@ -138,7 +152,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'split-compare', name: 'Split Compare', group: 'Base', defaultDuration: 5, fullFrame: true,
+    id: 'split-compare', name: 'Split Compare', group: 'Base', photos: 2, defaultDuration: 5, fullFrame: true,
     fields: [{ key: 'left', label: 'Left label', def: 'THEN' }, { key: 'right', label: 'Right label', def: 'NOW' }],
     draw: ({ ctx, W, H, inP, outP, tx, curr, next }) => {
       const s = Math.min(W, H);
@@ -335,7 +349,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'photo-stack', name: 'Photo Stack Reveal', group: 'New', defaultDuration: 5, fullFrame: true,
+    id: 'photo-stack', name: 'Photo Stack Reveal', group: 'New', photos: 3, defaultDuration: 5, fullFrame: true,
     fields: [{ key: 'caption', label: 'Caption', def: 'Family archive, 1961' }],
     draw: ({ ctx, W, H, outP, t, dur, tx, curr, next }) => {
       const s = Math.min(W, H);
@@ -363,7 +377,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'before-after', name: 'Before/After Slider', group: 'New', defaultDuration: 5, fullFrame: true,
+    id: 'before-after', name: 'Before/After Slider', group: 'New', photos: 2, defaultDuration: 5, fullFrame: true,
     fields: [{ key: 'before', label: 'Before', def: 'BEFORE' }, { key: 'after', label: 'After', def: 'AFTER' }],
     draw: ({ ctx, W, H, outP, p, tx, curr, next }) => {
       const s = Math.min(W, H);
@@ -434,7 +448,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'ken-burns', name: 'Ken Burns', group: 'New', defaultDuration: 6, fullFrame: true,
+    id: 'ken-burns', name: 'Ken Burns', group: 'New', photos: 1, defaultDuration: 6, fullFrame: true,
     fields: [{ key: 'caption', label: 'Caption (optional)', def: '' }, { key: 'dir', label: 'Direction (in / out / left / right)', def: 'in' }],
     draw: ({ ctx, W, H, outP, p, tx, curr }) => {
       const s = Math.min(W, H);
@@ -454,7 +468,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'reveal-card', name: 'Reveal Card', group: 'New', defaultDuration: 5,
+    id: 'reveal-card', name: 'Reveal Card', group: 'New', photos: 1, defaultDuration: 5,
     fields: [{ key: 'title', label: 'Title', def: 'THE SUSPECT' }, { key: 'body', label: 'Details', def: 'Age 34 · Former bank clerk · Last seen in Paris', multiline: true }],
     draw: ({ ctx, W, H, inP, outP, tx }) => {
       const s = Math.min(W, H);
@@ -474,7 +488,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'vs-card', name: 'VS Comparison Card', group: 'New', defaultDuration: 5, fullFrame: true,
+    id: 'vs-card', name: 'VS Comparison Card', group: 'New', photos: 2, defaultDuration: 5, fullFrame: true,
     fields: [{ key: 'left', label: 'Left name', def: 'ROME' }, { key: 'right', label: 'Right name', def: 'CARTHAGE' }],
     draw: ({ ctx, W, H, inP, outP, tx, curr, next }) => {
       const s = Math.min(W, H);
@@ -701,13 +715,13 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'triptych', name: 'Split Screen ×3', group: 'Motion', defaultDuration: 5, fullFrame: true,
+    id: 'triptych', name: 'Split Screen ×3', group: 'Motion', photos: 3, defaultDuration: 5, fullFrame: true,
     fields: [{ key: 'title', label: 'Title (optional)', def: '' }],
-    draw: ({ ctx, W, H, outP, t, tx, curr, next }) => {
+    draw: ({ ctx, W, H, outP, t, tx, curr, next, photos }) => {
       const s = Math.min(W, H);
       ctx.save(); ctx.globalAlpha = outP;
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-      const srcs = [curr, next || curr, curr];
+      const srcs = [curr, next || curr, photos?.[2] ?? curr];
       const pw = W / 3;
       srcs.forEach((src, i) => {
         const p = EASINGS.easeOut(clamp01((t - i * 0.25) / 0.6));
@@ -742,7 +756,7 @@ const T: TemplateDef[] = [
     },
   },
   {
-    id: 'polaroid-pin', name: 'Pinned Polaroid', group: 'Motion', defaultDuration: 4.5,
+    id: 'polaroid-pin', name: 'Pinned Polaroid', group: 'Motion', photos: 1, defaultDuration: 4.5,
     fields: [{ key: 'caption', label: 'Caption', def: 'Last known photo · 1987' }],
     draw: ({ ctx, W, H, outP, t, tx, curr }) => {
       const s = Math.min(W, H);
@@ -832,6 +846,7 @@ const T: TemplateDef[] = [
   },
 ];
 
+T.push(...TEMPLATES2, ...TEMPLATES3, ...TEMPLATES4);
 const BY_ID = new Map(T.map((d) => [d.id, d]));
 export const TEMPLATES = T;
 export const templateDef = (id: string) => BY_ID.get(id);
@@ -844,21 +859,114 @@ export function newTemplateInstance(templateId: string, start: number): Template
 }
 
 /** Draw one template instance at timeline time `time` (no-op when inactive). */
-export function drawTemplate(ctx: Ctx2D, inst: TemplateInstance, time: number, W: number, H: number, curr: DrawSource | null, next: DrawSource | null): void {
+// ─── Look + animation wrapper ───────────────────────────────────
+
+type AnyCanvas = OffscreenCanvas | HTMLCanvasElement;
+function makeCanvas(w: number, h: number): AnyCanvas {
+  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; return c;
+}
+let layer: AnyCanvas | null = null;
+function layerCtx(W: number, H: number): Ctx2D {
+  if (!layer || layer.width !== W || layer.height !== H) layer = makeCanvas(W, H);
+  const c = layer.getContext('2d') as Ctx2D;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; (c as any).filter = 'none';
+  c.clearRect(0, 0, W, H);
+  return c;
+}
+
+/** Where a template draws (fraction of the frame) — the pivot for zoom / pop / flip. Cached per template + aspect. */
+const boxCache = new Map<string, [number, number, number, number]>();
+function templateBox(d: TemplateDef, W: number, H: number): [number, number, number, number] {
+  const key = `${d.id}|${(W / H).toFixed(3)}`;
+  const hit = boxCache.get(key);
+  if (hit) return hit;
+  let box: [number, number, number, number] = [0, 0, 1, 1];
+  if (!d.fullFrame) {
+    try {
+      const w = 160, h = Math.max(40, Math.round((160 * H) / W));
+      const cv = makeCanvas(w, h);
+      const c = (cv as any).getContext('2d', { willReadFrequently: true }) as Ctx2D;
+      const tx: Record<string, string> = {};
+      d.fields.forEach((f) => { tx[f.key] = f.def; });
+      d.draw({ ctx: c, W: w, H: h, inP: 1, outP: 1, p: 0.5, t: d.defaultDuration * 0.5, dur: d.defaultDuration, tx, curr: null, next: null });
+      const data = c.getImageData(0, 0, w, h).data;
+      let x0 = w, y0 = h, x1 = -1, y1 = -1;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] > 12) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (x1 >= x0 && y1 >= y0) box = [x0 / w, y0 / h, (x1 + 1) / w, (y1 + 1) / h];
+    } catch { /* keep full frame */ }
+  }
+  boxCache.set(key, box);
+  return box;
+}
+
+export function drawTemplate(ctx: Ctx2D, inst: TemplateInstance, time: number, W: number, H: number, curr: DrawSource | null, next: DrawSource | null, photos?: (DrawSource | null)[], style?: TemplateStyleChoice): void {
   const d = BY_ID.get(inst.templateId);
   if (!d) return;
   const t = time - inst.start;
   if (t < 0 || t >= inst.duration) return;
   const spd = Math.max(0.25, Math.min(4, inst.speed || 1));
+  const look = templateLook(inst.look || style?.look);
+  const animId = inst.anim || style?.anim || 'builtin';
+  const fr = animFrame(animId, t, inst.duration, spd);
   const ease = EASINGS[inst.easing] || EASINGS.easeOut;
-  const inP = ease(clamp01((t * spd) / 0.7));
-  const outP = clamp01(((inst.duration - t) * spd) / 0.45);
+  // A wrapper animation replaces the template's own intro/outro.
+  const inP = fr ? 1 : ease(clamp01((t * spd) / 0.7));
+  const outP = fr ? 1 : clamp01(((inst.duration - t) * spd) / 0.45);
   const tx: Record<string, string> = {};
   d.fields.forEach((f) => { tx[f.key] = inst.texts?.[f.key] ?? f.def; });
-  ctx.save();
+  const c0 = photos?.[0] ?? curr, c1 = photos?.[1] ?? next;
+  const args = (c: Ctx2D): TemplateDrawArgs => ({ ctx: c, W, H, inP, outP, p: clamp01((t * spd) / inst.duration), t: t * spd, dur: inst.duration, tx, curr: c0, next: c1, photos });
+  useLook(look);
   try {
-    d.draw({ ctx, W, H, inP, outP, p: clamp01((t * spd) / inst.duration), t: t * spd, dur: inst.duration, tx, curr, next });
+    const moving = !!fr && (fr.alpha < 1 || fr.dx || fr.dy || fr.sx !== 1 || fr.sy !== 1 || fr.blur || fr.wipe || fr.glitch);
+    if (!moving && !look.filter) {
+      // fast path: straight onto the frame
+      ctx.save();
+      try { d.draw(args(ctx)); } finally { ctx.restore(); }
+      return;
+    }
+    const lc = layerCtx(W, H);
+    lc.save();
+    try { d.draw(args(lc)); } finally { lc.restore(); }
+    ctx.save();
+    try {
+      const filters: string[] = [];
+      if (look.filter) filters.push(look.filter);
+      if (fr && fr.blur > 0.3) filters.push(`blur(${(fr.blur * Math.min(W, H) / 1080).toFixed(1)}px)`);
+      if (filters.length) (ctx as any).filter = filters.join(' ');
+      if (fr) {
+        const [bx0, by0, bx1, by1] = templateBox(d, W, H);
+        const px = ((bx0 + bx1) / 2) * W, py = ((by0 + by1) / 2) * H;
+        ctx.globalAlpha = Math.max(0, Math.min(1, fr.alpha));
+        if (fr.wipe) {
+          const x0 = bx0 * W, y0 = by0 * H, bw = (bx1 - bx0) * W, bh = (by1 - by0) * H;
+          ctx.beginPath();
+          if (fr.wipe.kind === 'right') ctx.rect(x0 - 2, 0, (bw + 4) * fr.wipe.k, H);
+          else if (fr.wipe.kind === 'up') ctx.rect(0, y0 + bh - (bh + 4) * fr.wipe.k, W, (bh + 4) * fr.wipe.k);
+          else ctx.arc(px, py, Math.hypot(bw, bh) * 0.5 * fr.wipe.k + 1, 0, Math.PI * 2);
+          ctx.clip();
+        }
+        ctx.translate(px + fr.dx * W, py + fr.dy * H);
+        if (fr.rot) ctx.rotate(fr.rot);
+        ctx.scale(fr.sx, fr.sy);
+        ctx.translate(-px, -py);
+        if (fr.glitch && fr.glitch > 0.05) {
+          const o = fr.glitch * Math.min(W, H) * 0.012;
+          ctx.globalAlpha *= 0.55;
+          ctx.drawImage(layer as CanvasImageSource, -o, 0);
+          ctx.drawImage(layer as CanvasImageSource, o, 0);
+          ctx.globalAlpha = Math.max(0, Math.min(1, fr.alpha));
+        }
+      }
+      ctx.drawImage(layer as CanvasImageSource, 0, 0);
+    } finally {
+      ctx.restore();
+    }
   } finally {
-    ctx.restore();
+    useLook(TEMPLATE_LOOK_DEFAULT);
   }
 }
+
+const TEMPLATE_LOOK_DEFAULT: TemplateLook = templateLook('original');

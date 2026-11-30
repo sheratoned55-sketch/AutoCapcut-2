@@ -3,14 +3,14 @@ import {
   ArrowLeft, Play, Pause, Download, RefreshCw, Loader2, CheckCircle2, AlertCircle,
   ChevronRight, FileVideo, FileImage, Clock, AlertTriangle, Settings, Terminal,
   RotateCw, FolderOpen, X, Plus, Upload, Check, AlertOctagon, Trash2, Sparkles, Film,
-  Star, Shuffle
+  Star, Shuffle, Wand2, Search
 } from 'lucide-react';
 import { useStore } from '../store';
 import { Segment, Clip, CapCutTemplate, AnimCategory, ClipAnim, ClipTransition, VideoExportSettings, ResolutionPreset, AspectRatio, ImageFit } from '../types';
 import { parseScriptFull, detectScriptMode, parseSegments, verifySegmentFill, segmentPreview, type SegmentVerification } from '../lib/matching';
 import { ValidationReport } from '../lib/export';
 import { buildPartOffsets } from '../lib/audio';
-import { catalogFor, allTags, allAnims, animCategory, animName, computeTransform, isOverDuration, hasAnimation, getAnim, NONE_ID } from '../lib/animations';
+import { catalogFor, allTags, allAnims, animCategory, animName, computeTransform, isOverDuration, hasAnimation, getAnim, NONE_ID, cleanPool, isFlashy, PRO_LOOKS } from '../lib/animations';
 import { drawFrame, renderTimelineFrame, RESOLUTIONS, frameDims, estimateExportBytes, formatBytes, type DrawSource, type TimelineRenderCtx } from '../lib/render';
 import { transitionCatalog, transitionTags, transitionName, transitionDefaultDuration, TRANS_NONE_ID } from '../lib/transitions';
 
@@ -719,6 +719,9 @@ export function AnimationPanel() {
   const [transId, setTransId] = useState<string>('');
   const [transTag, setTransTag] = useState('All');
   const [transDuration, setTransDuration] = useState(0.5);
+  const [search, setSearch] = useState('');
+  const [clean, setClean] = useState(true);
+  const [anchor, setAnchor] = useState<number | null>(null);
 
   const favorites = new Set(settings?.favoriteAnimations || []);
 
@@ -738,19 +741,20 @@ export function AnimationPanel() {
 
   if (!project) return null;
 
-  if (!project.processed || imageClips.length === 0) {
+  if (imageClips.length === 0) {
     return (
-      <div className="p-8 text-center text-ink-400">
+      <div className="p-8 text-center text-ink-400" data-qa="anim-empty">
         <Sparkles size={28} className="mx-auto mb-2 text-ink-500" />
-        Run <strong className="text-ink-200">Process</strong> first. Once your images are matched to the audio,
-        come back here to add animations.
+        No images on the timeline yet. Build the edit first (Script tab → Process, or Auto Edit),
+        then come back here to animate images in bulk.
       </div>
     );
   }
 
   const isCombo = category === 'combo';
   const catalog = (showFavorites ? allAnims().filter((a) => favorites.has(a.id)) : catalogFor(category))
-    .filter((a) => showFavorites || tag === 'All' || a.tags.includes(tag));
+    .filter((a) => showFavorites || tag === 'All' || a.tags.includes(tag))
+    .filter((a) => !search.trim() || a.name.toLowerCase().includes(search.trim().toLowerCase()));
   const tags = allTags(category);
 
   const currentAnim: ClipAnim | null = selectedAnimId
@@ -775,8 +779,21 @@ export function AnimationPanel() {
   const applySelected = () => {
     if (currentAnim && selectedMedia.size > 0) store.applyAnimation(slotOf(selectedAnimId), currentAnim, Array.from(selectedMedia));
   };
-  const randomAll = () => store.applyRandomAnimation(category, { duration, fullDuration });
-  const randomSelected = () => { if (selectedMedia.size > 0) store.applyRandomAnimation(category, { duration, fullDuration }, Array.from(selectedMedia)); };
+  const pool = clean ? cleanPool(category) : undefined;
+  const randomAll = () => store.applyRandomAnimation(category, { duration, fullDuration }, undefined, pool);
+  const randomSelected = () => { if (selectedMedia.size > 0) store.applyRandomAnimation(category, { duration, fullDuration }, Array.from(selectedMedia), pool); };
+  const applyLook = (lookId: string) => {
+    const look = PRO_LOOKS.find((l) => l.id === lookId);
+    if (!look) return;
+    const items = look.moves.map((m) => {
+      const def = getAnim(m.animId);
+      const anim: ClipAnim = m.slot === 'combo'
+        ? { animId: m.animId, duration: 2, fullDuration: true }
+        : { animId: m.animId, duration: def?.defaultDuration || 0.6, fullDuration: false };
+      return { slot: m.slot, anim };
+    });
+    store.applyAnimationSequence(items, selectedMedia.size > 0 ? Array.from(selectedMedia) : undefined);
+  };
   const addToSequence = () => { if (currentAnim) setSequence((s) => [...s, { slot: slotOf(selectedAnimId), anim: currentAnim }]); };
   const applySequence = (toSelected: boolean) => {
     if (sequence.length === 0) return;
@@ -787,8 +804,17 @@ export function AnimationPanel() {
   const applyTransAll = () => { if (currentTrans) store.applyTransition(currentTrans); };
   const applyTransSelected = () => { if (currentTrans && selectedMedia.size > 0) store.applyTransition(currentTrans, Array.from(selectedMedia)); };
 
-  const toggleSelect = (id: string) => {
-    setSelectedMedia((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  // Click toggles one image; Shift+click selects every image between the last
+  // clicked one and this one (like a file manager).
+  const toggleSelect = (id: string, shift?: boolean) => {
+    const idx = imageClips.findIndex((c) => c.media.id === id);
+    if (shift && anchor !== null && idx >= 0) {
+      const [a, b] = anchor < idx ? [anchor, idx] : [idx, anchor];
+      setSelectedMedia((prev) => { const next = new Set(prev); imageClips.slice(a, b + 1).forEach((c) => next.add(c.media.id)); return next; });
+    } else {
+      setSelectedMedia((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+    }
+    setAnchor(idx);
   };
 
   const animatedCount = imageClips.filter((c) => hasAnimation(project.clipAnimations?.[c.media.id])).length;
@@ -825,10 +851,28 @@ export function AnimationPanel() {
             </div>
           </div>
           <p className="text-xs text-ink-400 mt-1">
-            Built-in, professional animations — no CapCut needed. Star ⭐ favorites, set a duration (combos too),
-            then apply to all images or the ones you select. Or build a <strong>sequence</strong> to spread different
-            animations across your images in order.
+            The animations from v1.7.3. Pick one, select images below (click, Shift+click for a range, or use the
+            range tools), then apply. Or build a <strong>sequence</strong> to spread different animations across
+            your images in order. Image timing never changes.
           </p>
+        </div>
+
+        {/* Pro looks — curated sequences */}
+        <div className="bg-ink-850 border border-ink-750 rounded-xl p-4 space-y-2" data-qa="pro-looks">
+          <h3 className="text-sm font-medium text-ink-100 flex items-center gap-2"><Wand2 size={15} className="text-purple-400" /> Pro looks</h3>
+          <p className="text-xs text-ink-400">
+            One click: slow, motivated camera moves that alternate direction, so no two images in a row move the
+            same way. Goes on {selectedMedia.size > 0 ? <strong className="text-ink-200">{selectedMedia.size} selected</strong> : 'all'} images.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            {PRO_LOOKS.map((l) => (
+              <button key={l.id} data-qa="pro-look" onClick={() => applyLook(l.id)} title={l.desc}
+                className="text-left rounded-lg border border-ink-750 hover:border-purple-500 bg-ink-800 px-2.5 py-2">
+                <div className="text-xs text-ink-100 font-medium">{l.name}</div>
+                <div className="text-[10px] text-ink-400 leading-snug">{l.desc}</div>
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Category tabs + favorites */}
@@ -852,6 +896,13 @@ export function AnimationPanel() {
             ))}
           </div>
         </div>
+
+        <label className="flex items-center gap-2 bg-ink-850 border border-ink-750 rounded-lg px-2.5 py-1.5">
+          <Search size={13} className="text-ink-400" />
+          <input data-qa="anim-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search animations (zoom, pan, slide…)"
+            className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-ink-500" />
+          {search && <button onClick={() => setSearch('')} className="text-ink-400 hover:text-white"><X size={12} /></button>}
+        </label>
 
         {/* Tag filters */}
         {!showFavorites && (
@@ -879,6 +930,7 @@ export function AnimationPanel() {
                   <AnimPreviewCanvas animId={a.id} imgUrl={firstImgUrl} size={96} />
                 </div>
                 <div className="px-1 py-1 text-[10px] text-ink-200 truncate text-center bg-ink-850">{a.name}</div>
+                {isFlashy(a.id) && <span title="Bold move — best used on a few images, not all" className="absolute bottom-6 right-1 bg-amber-500/80 text-black text-[9px] font-semibold rounded px-1">BOLD</span>}
                 <button
                   onClick={(e) => { e.stopPropagation(); store.toggleFavoriteAnimation(a.id); }}
                   title="Favorite"
@@ -933,12 +985,13 @@ export function AnimationPanel() {
             <button onClick={applySelected} disabled={!currentAnim || selectedMedia.size === 0} className="text-xs bg-ink-600 hover:bg-ink-500 disabled:bg-ink-750 disabled:text-ink-500 text-white rounded-lg px-4 py-2 font-medium transition-colors border border-ink-500">Apply to {selectedMedia.size} selected</button>
             <button onClick={addToSequence} disabled={!currentAnim} className="text-xs bg-ink-600 hover:bg-ink-500 disabled:bg-ink-750 disabled:text-ink-500 text-white rounded-lg px-3 py-2 font-medium transition-colors border border-ink-500">+ Add to sequence</button>
             <span className="mx-1 h-4 w-px bg-ink-600" />
-            <button onClick={randomAll} title="Give every image a random animation from this tab" className="text-xs bg-fuchsia-700/70 hover:bg-fuchsia-600 text-white rounded-lg px-3 py-2 font-medium transition-colors">🎲 Randomize all</button>
-            <button onClick={randomSelected} disabled={selectedMedia.size === 0} className="text-xs bg-ink-600 hover:bg-ink-500 disabled:bg-ink-750 disabled:text-ink-500 text-white rounded-lg px-3 py-2 font-medium transition-colors border border-ink-500">🎲 Random → {selectedMedia.size} selected</button>
-            <span className="mx-1 h-4 w-px bg-ink-600" />
-            <button onClick={() => setSelectedMedia(new Set(imageClips.map((c) => c.media.id)))} className="text-xs text-blue-400 hover:text-blue-300">Select all ({imageClips.length})</button>
-            <button onClick={() => setSelectedMedia(new Set())} className="text-xs text-ink-300 hover:text-ink-100">Clear selection</button>
+            <button onClick={randomAll} data-qa="anim-random-all" title={`Give every image a different ${category} animation, never the same twice in a row`} className="text-xs bg-ink-600 hover:bg-ink-500 text-white rounded-lg px-3 py-2 font-medium transition-colors border border-ink-500 flex items-center gap-1"><Shuffle size={12} /> Mix on all</button>
+            <button onClick={randomSelected} disabled={selectedMedia.size === 0} className="text-xs bg-ink-600 hover:bg-ink-500 disabled:bg-ink-750 disabled:text-ink-500 text-white rounded-lg px-3 py-2 font-medium transition-colors border border-ink-500 flex items-center gap-1"><Shuffle size={12} /> Mix on {selectedMedia.size} selected</button>
           </div>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" data-qa="anim-clean" checked={clean} onChange={(e) => setClean(e.target.checked)} className="w-4 h-4 accent-[#7c5cff]" />
+            <span className="text-xs text-ink-300">Mix uses clean moves only (skips spins, shakes, bounces marked BOLD)</span>
+          </label>
 
           {/* Sequence builder */}
           {sequence.length > 0 && (
@@ -962,6 +1015,8 @@ export function AnimationPanel() {
             </div>
           )}
         </div>
+
+        <SelectionTools count={imageClips.length} selected={selectedMedia} ids={imageClips.map((c) => c.media.id)} onChange={setSelectedMedia} />
 
         {/* Per-image list */}
         <ImageClipGrid imageClips={imageClips} imageUrls={imageUrls} project={project} selectedMedia={selectedMedia} toggleSelect={toggleSelect} onClear={(id) => store.clearClipAnimations(id)} showAnim onAdjustSpeed={(id, f) => store.adjustClipSpeed(id, f)} onResetSpeed={(id) => store.resetClipSpeed(id)} />
@@ -1008,10 +1063,10 @@ export function AnimationPanel() {
           <div className="flex items-center gap-2 flex-wrap">
             <button onClick={applyTransAll} disabled={!currentTrans} className="text-xs bg-accent hover:bg-accent-hover disabled:bg-ink-600 disabled:text-ink-400 text-white rounded-lg px-4 py-2 font-medium transition-colors">Apply to all joins</button>
             <button onClick={applyTransSelected} disabled={!currentTrans || selectedMedia.size === 0} className="text-xs bg-ink-600 hover:bg-ink-500 disabled:bg-ink-750 disabled:text-ink-500 text-white rounded-lg px-4 py-2 font-medium transition-colors border border-ink-500">Apply to {selectedMedia.size} selected</button>
-            <button onClick={() => setSelectedMedia(new Set(imageClips.slice(1).map((c) => c.media.id)))} className="text-xs text-blue-400 hover:text-blue-300">Select all</button>
-            <button onClick={() => setSelectedMedia(new Set())} className="text-xs text-ink-300 hover:text-ink-100">Clear</button>
           </div>
         </div>
+
+        <SelectionTools count={imageClips.length} selected={selectedMedia} ids={imageClips.map((c) => c.media.id)} onChange={setSelectedMedia} skipFirst />
 
         <ImageClipGrid imageClips={imageClips} imageUrls={imageUrls} project={project} selectedMedia={selectedMedia} toggleSelect={toggleSelect} onClear={(id) => store.setTransition(id, null)} showTrans />
       </>)}
@@ -1022,14 +1077,14 @@ export function AnimationPanel() {
 // Grid of image clips with their assigned animation/transition badges.
 function ImageClipGrid({ imageClips, imageUrls, project, selectedMedia, toggleSelect, onClear, showAnim, showTrans, onAdjustSpeed, onResetSpeed }: {
   imageClips: Clip[]; imageUrls: Map<string, string>; project: any; selectedMedia: Set<string>;
-  toggleSelect: (id: string) => void; onClear: (id: string) => void; showAnim?: boolean; showTrans?: boolean;
+  toggleSelect: (id: string, shift?: boolean) => void; onClear: (id: string) => void; showAnim?: boolean; showTrans?: boolean;
   onAdjustSpeed?: (id: string, factor: number) => void; onResetSpeed?: (id: string) => void;
 }) {
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-medium text-ink-200">Images ({imageClips.length})</h3>
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-        {imageClips.map((clip) => {
+        {imageClips.map((clip, pos) => {
           const cfg = project.clipAnimations?.[clip.media.id];
           const trans = project.transitions?.[clip.media.id];
           const over = showAnim && isOverDuration(cfg, clip.duration);
@@ -1038,9 +1093,9 @@ function ImageClipGrid({ imageClips, imageUrls, project, selectedMedia, toggleSe
           const hasTrans = trans && trans.transId && trans.transId !== TRANS_NONE_ID;
           return (
             <div key={clip.media.id} className={`rounded-lg overflow-hidden border transition-all ${over ? 'border-red-500 ring-2 ring-red-500/40' : isSel ? 'border-purple-500' : 'border-ink-750'}`}>
-              <button onClick={() => toggleSelect(clip.media.id)} className="block w-full relative aspect-video bg-black">
+              <button data-qa="anim-image" onClick={(e) => toggleSelect(clip.media.id, e.shiftKey)} className="block w-full relative aspect-video bg-black">
                 {url ? <img src={url} className="w-full h-full object-cover" alt="" /> : <div className="w-full h-full bg-ink-750" />}
-                <span className="absolute top-1 left-1 bg-black/70 text-white text-[10px] rounded px-1.5 py-0.5">#{clip.segmentIndex}</span>
+                <span className="absolute top-1 left-1 bg-black/70 text-white text-[10px] rounded px-1.5 py-0.5" title={`Image ${pos + 1}, segment ${clip.segmentIndex}`}>{pos + 1} · seg {clip.segmentIndex}</span>
                 {isSel && <span className="absolute top-1 right-1 bg-purple-500 rounded-full p-0.5"><Check size={10} className="text-white" /></span>}
                 <span className="absolute bottom-1 right-1 bg-black/70 text-ink-200 text-[10px] rounded px-1 py-0.5">{clip.duration.toFixed(1)}s</span>
               </button>
@@ -1075,6 +1130,54 @@ function ImageClipGrid({ imageClips, imageUrls, project, selectedMedia, toggleSe
           );
         })}
       </div>
+    </div>
+  );
+}
+
+// Bulk selection helpers: all / none / invert / range / every Nth.
+// Numbers are image positions on the timeline (1 = first image).
+function SelectionTools({ count, ids, selected, onChange, skipFirst }: {
+  count: number; ids: string[]; selected: Set<string>; onChange: (s: Set<string>) => void; skipFirst?: boolean;
+}) {
+  const [from, setFrom] = useState(skipFirst ? 2 : 1);
+  const [to, setTo] = useState(count);
+  const [nth, setNth] = useState(2);
+  useEffect(() => { setTo(count); }, [count]);
+  const pool = skipFirst ? ids.slice(1) : ids;
+  const range = () => {
+    const a = Math.max(1, Math.min(from, to)), b = Math.min(count, Math.max(from, to));
+    const next = new Set(selected);
+    ids.slice(a - 1, b).forEach((id, i) => { if (!(skipFirst && a - 1 + i === 0)) next.add(id); });
+    onChange(next);
+  };
+  const every = () => {
+    const n = Math.max(1, Math.round(nth));
+    onChange(new Set(ids.filter((_, i) => i % n === 0 && !(skipFirst && i === 0))));
+  };
+  const num = 'w-12 bg-ink-750 border border-ink-600 rounded px-1.5 py-0.5 text-xs text-white focus:outline-none focus:border-accent';
+  const link = 'text-xs text-blue-400 hover:text-blue-300';
+  return (
+    <div className="bg-ink-850 border border-ink-750 rounded-xl p-3 space-y-2" data-qa="sel-tools">
+      <div className="flex items-center gap-3 flex-wrap">
+        <span className="text-xs text-white font-medium" data-qa="sel-count">{selected.size} selected</span>
+        <button className={link} data-qa="sel-all" onClick={() => onChange(new Set(pool))}>All ({pool.length})</button>
+        <button className={link} data-qa="sel-none" onClick={() => onChange(new Set())}>None</button>
+        <button className={link} data-qa="sel-invert" onClick={() => onChange(new Set(pool.filter((id) => !selected.has(id))))}>Invert</button>
+      </div>
+      <div className="flex items-center gap-2 flex-wrap text-xs text-ink-300">
+        <span>Images</span>
+        <input type="number" min={1} max={count} value={from} onChange={(e) => setFrom(parseInt(e.target.value) || 1)} className={num} data-qa="sel-from" />
+        <span>to</span>
+        <input type="number" min={1} max={count} value={to} onChange={(e) => setTo(parseInt(e.target.value) || 1)} className={num} data-qa="sel-to" />
+        <button className={link} data-qa="sel-range" onClick={range}>Add range</button>
+      </div>
+      <div className="flex items-center gap-2 flex-wrap text-xs text-ink-300">
+        <span>Every</span>
+        <input type="number" min={1} max={20} value={nth} onChange={(e) => setNth(parseInt(e.target.value) || 1)} className={num} data-qa="sel-nth" />
+        <span>images (1st, {1 + Math.max(1, nth)}th …)</span>
+        <button className={link} data-qa="sel-every" onClick={every}>Select</button>
+      </div>
+      <p className="text-[10px] text-ink-500">Tip: click an image to select it, Shift+click another to select everything in between.</p>
     </div>
   );
 }

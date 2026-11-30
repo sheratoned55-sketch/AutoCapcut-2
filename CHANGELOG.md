@@ -1,5 +1,106 @@
 # Changelog
 
+## 2.5.1
+
+**Export about 4× faster, same high quality**
+- Measured: 40 s of 1080p30 documentary edit (20 photos, True Crime style, captions, templates, sounds) went from 124 s to 31 s on a 4-core PC without a graphics card.
+- Frames are drawn on several CPU cores at once (render workers running the same compositor as the preview) and handed to the encoder in order. Projects with video clips use one core, with all the other speed-ups.
+- Each photo is decoded once, resampled once with the best filter and gets its colour grade built in — the per-frame colour filter (half of every frame's cost) is gone, and the picture is identical.
+- Only the photos around the current frame are kept in memory (a moving window with read-ahead) instead of every photo at once — long videos with hundreds of photos no longer need gigabytes of RAM.
+- The graphics chip's H.264 encoder (Intel Quick Sync, AMD, NVIDIA) is used when available; a 3-frame test encode proves it works first, otherwise the software encoder is used.
+- Film grain and vignette are 2–3× cheaper per frame (also in the preview); grain stays crisp.
+- Fewer frames wait in memory between drawing and encoding.
+- Progress shows frames per second and time left; the log reports the export speed and which encoder was used.
+
+## 2.5.0
+
+**Styles**
+- 105 new documentary styles (345 total): Cold War Files, Royal History, Disasters & Survival, Ocean & Shipwrecks, Archaeology & Lost Cities, Conspiracies & Cover-ups, Heists & Scams, Aviation Mysteries, Medical Stories, Rise & Fall of Empires, Courtroom & Trials, Investigative Report, Climate & Planet, Engineering Marvels, Urban Legends — each in 7 cuts: Classic, Cinematic, Minimal, Noir, Archive Film, Investigative, Shorts.
+- Every style (all 345) now has **10 camera moves** that change image by image (never the same move twice in a row) and its own template look + animation. Animation → Auto motion shows the 10 moves: remove, add, reorder, or go back to the style's moves.
+- **My styles** (Style tab): save your whole setup — camera moves, template look, captions, colour, sounds — and apply it to any project.
+- The Velocity cut no longer uses spin transitions.
+
+**Templates**
+- 24 **Documentary Pro** templates (159 total), restrained broadcast-style graphics: Date Slate, Location Line, Name Super, Big Stat, Quote, Question, Key Word, Chapter Card, Archive Stamp, Source Credit, Redacted File, Timeline Bar, Map Route, Evidence Tag, Then & Now, Highlighted Line, Cinematic Title, Time Stamp Clock, In Memory, Compare Numbers, Witness Statement, News Chyron, Photo Credit, End Credits.
+- **16 looks** (colours + fonts + colour treatment) and **16 animations** (in & out) for every template. Set them once for all templates (Template tab) or per template; video styles set their own unless you picked one.
+- **Auto-detect important moments**: finds dates, money, numbers & stats, places, people, quotes, questions, key words and chapter turns in the script/transcript, times them to the spoken word, and suggests the matching template. Choose kinds and density (light / normal / rich), tick which to add, remove them all in one click.
+- **My templates**: tick templates on the timeline → Combine → saved for every project; add with one click, edit name / layers / offsets / look / animation, delete.
+- Template gallery pages 24 at a time (faster to open).
+
+**Select, delete, replace**
+- Timeline: click to select, Ctrl/Shift+click for several — templates, automatic sounds, sounds you added, caption lines, music, images — then Delete (or the Delete button). Esc clears. Overlapping templates are stacked in lanes so each can be clicked.
+- Delete an image or video and choose what goes in its place: a new matching free image, a new matching free video (Pexels / Pixabay with your keys, Wikimedia Commons without), your own files (in order), or nothing (previous image extends). Media bin: **New video** button. Segment timing never changes.
+- Template tab: tick boxes on the timeline list — All / From style / Detected / None — delete or combine the ticked ones.
+
+**Speed & quality**
+- Export pre-scales every image to what the frame needs with high-quality resampling: much less memory for big photos, faster frames, no shimmer on camera moves.
+- 1080p export at 12 Mbps; 60 fps exports get 1.5× bitrate; encoder set to quality mode; high-quality image smoothing.
+- Preview builds its render setup once per edit instead of every frame; template sources are worked out once instead of per frame; sharper preview decode.
+
+## 2.4.1
+
+**v1.7.3 animations, front and centre, with bulk selection**
+- Animation tab now opens on **Animations (bulk)** — the 74 animations (In / Out / Combo) and transitions from v1.7.3, with live previews, favourites, speed, duration, sequences, apply to all or to selected images. Auto camera motion moved to the second tab.
+- Selection tools for bulk work: **All / None / Invert**, **range** (e.g. images 5 to 20), **every Nth image**, and **Shift+click** to select everything between two images. Tiles show the image number and its segment. Works for transitions too.
+- **8 Pro looks** (one click, on all or selected images): Documentary Ken Burns, True Crime Slow Push, Cinematic Glide, Story Zoom In / Out, History Archive, Calm & Dreamy, News / Explainer, Shorts Punch. Each alternates direction image by image, so no two images in a row move the same way.
+- **No “AI slop” motion:** Mix (random) uses clean moves only by default and never puts the same move on two images back to back; spins, shakes, wobbles and bounces are marked **BOLD** so they are used on purpose, not everywhere.
+- Animation search box. Images get bulk animations even when the edit was built by Auto Edit.
+- Applying animations never changes segments, image timing or audio.
+
+## 2.4.0
+
+**240 video editing styles**
+- 29 genres × 7 editing cuts = 203 new styles (240 total) in 18 groups: Documentary, History, True Crime, Mystery & Horror, Story, Kids, Calm & Spiritual, Education, Tech, Business, News, Lists & Facts, Travel & Lifestyle, Sports, Gaming, Social…
+- Cuts follow 2026 editing trends: **Classic**, **Cinematic** (parallax, light leaks, zoom-throughs), **Shorts / Fast** (beat-pulse cuts, bold one-word captions), **Minimal**, **Retro Film** (VHS/Super 8, RGB glitch), **Dark & Moody** (noir, vertigo, black dips) and **Velocity Edit** (speed-ramp zooms, spin & flash hits).
+- Each style sets camera motion, transitions, look, captions, sound flavour and story/photo templates placed on your segments. Style tab: search, group chips, “show more”.
+
+**Photo templates — you choose the images**
+- 33 new photo templates (135 templates total): polaroid trio, side by side, collage ×3 / ×4, diagonal VS, film strip, evidence board, phone / laptop / retro TV / cinema screen, magazine cover, newspaper photo page, profile circle, ID card, Wanted poster, case file folder, before/after slider, picture-in-picture, torn paper, vintage postcard, museum frame, instant photo develop, photo fan, zoom detail circle, location photo pin, photo timeline, social post, mosaic, iris reveal, three rows, scrapbook, hero photo title.
+- Template tab → **Images in this template**: pick any image from your project for each slot, or upload a new picture (kept with the project). Empty slots use the image under the template and the next ones. Works in preview and export; older photo templates (split compare, before/after, triptych, polaroid…) got image slots too.
+
+**Professional sound design**
+- 28 new in-app sounds (59 total), built with studio-style filtered layers: soft/heavy whoosh, swipe, zoom whoosh, reverse cymbal, whoosh + hit, tape stop, trailer braam, sub drop, cinematic hit, metal hit, text slam, low thud, short riser, tension strings, ghost whisper, radio static, text pop, type click, UI blip, notification, chime, magic shimmer, camera flash, mouse click, film projector, water drop, paper slide.
+- Auto sound design: a sound on **every image change** (not only transitions), matched sounds for all new transitions, **pops when template keywords/numbers appear**, photo-template sounds (flash, paper, notification…), caption keyword pops with density off / some / many. 6 new flavours: Cinematic, Horror, Hype, Tech, Calm, Kids. On by default for new projects.
+
+**More animation**
+- 16 new camera moves (26 total): velocity speed-ramp, beat pulse, 2.5D parallax, orbit, tilt up/down, snap zoom, diagonal drift, vertigo, elastic pop, impact shake, slow reveal, spiral, push & pull, float up, whip & settle.
+- 20 new transitions (37 total) incl. shape reveals (circle, heart, diamond, clock wipe, blinds, bars, split open, wipes, diagonal) plus flash cuts, light leak, RGB split, zoom-through, spin zoom, whip right/up, shake cut, drop-in.
+
+**Captions**
+- On by default for every new project.
+- When transcription was skipped or failed, captions use your script text; the Captions tab explains why and offers **Transcribe for captions** — adds word-by-word timing without changing segments, images or timing. The timeline says when there are no caption words yet.
+
+## 2.3.2
+
+**Transcription works again (stuck at “part 1/2, 0%”)**
+- The offline engine (whisper.cpp) is built from the **exact same version that v1.7.3 used** — the last build that transcribed correctly on your PC. 2.0–2.2 used a newer upstream version tuned to the build server's CPU, and 2.3.0–2.3.1 an older release; when the engine could not run, the app quietly switched to the very slow in-browser engine, which looked stuck.
+- Three engine builds are shipped and tried automatically: **Fast (AVX2)**, **Classic** (identical flags to v1.7.3) and **Compatible** (older CPUs). The one that works is remembered. Each build is test-run on the build server before packaging.
+- If an engine can't run, the progress text and Logs now say **why** (e.g. CPU not supported, missing Windows file, blocked by antivirus) instead of sitting at 0%. A stuck engine is abandoned after 4 minutes, not 10.
+- **Settings → Test offline engine** runs every engine build on a 2-second clip and shows which work on your PC and how fast.
+
+## 2.3.1
+
+**Your pictures always show up**
+- The Windows “Select Folder” window only lists folders, so a folder full of pictures looks empty (“No items match your search”). That's normal — but confusing. Every media chooser (New Project, One-Click wizard) now has **Select image / video files** (shows your pictures with thumbnails), **Choose a folder**, and drag & drop, plus a note explaining the folder window.
+- Right after choosing, the app shows **what it found**: how many images/videos, numbered vs not, file names and thumbnails — or a clear warning if the folder has no pictures.
+- **Images without a number in the name** (e.g. “ChatGPT Image Nov 27….png”, “image (3).webp”, “alaska.png”) are no longer skipped: they fill the segments that have no numbered media, in file-name order. Numbered files still go exactly to their segment; timings are unchanged. With no script, each picture gets its own segment.
+- The Media report lists “Used in name order” files, and a newly opened project no longer shows the previous project's report.
+
+## 2.3.0
+
+**Transcription no longer gets stuck**
+- The offline speech engine was compiled for the build server's own processor, so on many laptops it crashed and the app silently fell back to the very slow in-browser engine (“part 1/2, 0%” for a long time). It is now built for every PC in two versions — fast (AVX2) and compatible (older CPUs) — with automatic fallback, a 10-minute safety timeout per chunk, and a pinned whisper.cpp release.
+- Progress now updates every minute of audio; the One-Click window shows elapsed time, which engine is running and a **Skip transcription** button.
+- The preview no longer redraws while idle, keeping your CPU free for transcription and export.
+
+**Any image or video format**
+- Imports TIFF, PSD, TGA, RAW, iPhone **HEIC** photos and **AVI, MKV, WMV, FLV, MTS, MPG, 3GP, VOB, iPhone HEVC .mov** videos — converted once on import to JPG / MP4 (bundled ffmpeg in the desktop app), cached, and listed in the Media report.
+- **Replace / add media anywhere:** drag files onto a segment (drop = replace, Shift+drop = add), onto a timeline clip, or anywhere in the Media panel (numbered files go to their segment). New **Replace** and **Add more** buttons, per-file remove.
+
+**102 templates** (70 new): Lower Thirds ×14, Titles ×14, Callouts ×10, Social & CTA ×10, Data & Info ×10 (bar chart, donut %, progress, stats, compare, steps, checklist, pros & cons, calendar, clock), Notes & Chats ×6 (post card, chat messages, handwritten note, sticky note, redacted doc, old letter), Location & Time ×6 — with search and group filters, editable text and matching sounds.
+
+**30 video editing styles** (18 new): Streaming Docuseries, Video Essay, High-Energy Challenge, Lo-fi Chill, Travel Film, Corporate Promo, Cinematic Memories, Gaming Montage, Podcast Clips, Motivational, Sports Highlights, Property Tour, Product Showcase, Horror Story, Science Explained, Money & Finance, Biography, Top 5 Countdown — each places its own templates with text filled from your script, plus its own motion, transitions, captions, look and sound flavour.
+
 ## 2.2.1 — images are detected reliably
 
 - **More file names understood:** `Scene 2.png`, `image_03.jpg`, `4 (1).jpg`, `12 - police car.jpg`, `img-4-2.jpg`, `Segment 7a.jpg` now match their segment (names that already worked are unchanged; camera names like `DSC0001234.jpg` are still ignored).

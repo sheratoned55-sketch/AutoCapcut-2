@@ -185,6 +185,54 @@ export function animName(id: string | undefined): string {
   return BY_ID.get(id)?.name || 'None';
 }
 
+// ─── Taste guard ─────────────────────────────────────────────────
+// Spins, wobbles, flashes and bounces read as cheap "auto-edit" when they are
+// sprinkled over every image. Random picks skip these unless the user asks.
+export const FLASHY_IDS = new Set([
+  'spin-in', 'spin-out', 'spin-slow', 'shake-in', 'shake', 'flash-in',
+  'roll-in-left', 'roll-out-right', 'swing-in', 'swing-out',
+  'zoom-rotate-in', 'zoom-rotate-out', 'zoom-rotate', 'pendulum', 'orbit',
+  'fly-in-tr', 'fly-out-tr', 'bounce-in', 'drop-in', 'drop-out',
+  'expand-in', 'expand-out', 'rotate-in', 'rotate-out',
+  'pulse', 'heartbeat', 'ripple-zoom',
+]);
+
+export function isFlashy(id: string): boolean { return FLASHY_IDS.has(id); }
+
+/** Clean pool for a slot: everything except the gimmicky moves. */
+export function cleanPool(category: AnimCategory): string[] {
+  return ALL.filter((e) => e.category === category && !FLASHY_IDS.has(e.id)).map((e) => e.id);
+}
+
+// ─── Pro looks ───────────────────────────────────────────────────
+// Ordered sets of moves that editors actually cut documentaries / stories
+// with: slow, motivated camera moves that alternate direction so no two
+// images back to back move the same way. Applied as a sequence (img1 = move
+// 1, img2 = move 2 …), so they never change image timing.
+export interface ProLook {
+  id: string;
+  name: string;
+  desc: string;
+  moves: { slot: AnimCategory; animId: string }[];
+}
+
+const combo = (...ids: string[]) => ids.map((animId) => ({ slot: 'combo' as AnimCategory, animId }));
+
+export const PRO_LOOKS: ProLook[] = [
+  { id: 'doc-kenburns', name: 'Documentary Ken Burns', desc: 'Push in, pan right, pull out, pan left', moves: combo('kb-in-slow', 'kenburns-pan-r', 'kb-out-slow', 'kenburns-pan-l') },
+  { id: 'true-crime', name: 'True Crime Slow Push', desc: 'Slow push-ins and drifts that build tension', moves: combo('kb-in-slow', 'drift-cine', 'push-in-tl', 'kb-out-slow') },
+  { id: 'cinematic', name: 'Cinematic Glide', desc: 'Diagonal glides, push-in, glide pan, dolly zoom', moves: combo('glide-diag', 'kb-in-slow', 'glide-pan-lr', 'vertigo') },
+  { id: 'ai-story', name: 'Story Zoom In / Out', desc: 'Zoom in, zoom out and corner zooms, alternating', moves: combo('kenburns-zoom-in', 'kenburns-zoom-out', 'kb-tl-br', 'kb-tr-bl') },
+  { id: 'history', name: 'History Archive', desc: 'Tilt up over photos, slow push and pull', moves: combo('kenburns-pan-u', 'kb-in-slow', 'drift-cine', 'kb-out-slow') },
+  { id: 'calm', name: 'Calm & Dreamy', desc: 'Gentle float and slow drift', moves: combo('float', 'kb-in-slow', 'drift-cine', 'kb-out-slow') },
+  { id: 'news', name: 'News / Explainer', desc: 'Short clean slides in from alternating sides', moves: [
+    { slot: 'in', animId: 'slide-left-in' }, { slot: 'in', animId: 'rise-in' }, { slot: 'in', animId: 'slide-right-in' }, { slot: 'in', animId: 'zoom-in' },
+  ] },
+  { id: 'shorts', name: 'Shorts Punch', desc: 'Fast zoom-blur and pop entrances for Reels / Shorts', moves: [
+    { slot: 'in', animId: 'zoom-blur-in' }, { slot: 'in', animId: 'pop-in' }, { slot: 'in', animId: 'zoom-in' }, { slot: 'in', animId: 'slide-up-in' },
+  ] },
+];
+
 function stripFn(e: AnimEntry): AnimationDef {
   const { fn, ...def } = e;
   return def;

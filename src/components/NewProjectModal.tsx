@@ -1,7 +1,8 @@
 import { useState, useCallback } from 'react';
-import { X, Folder, FileAudio, Film, Plus, Trash2, ChevronUp, ChevronDown, Info } from 'lucide-react';
+import { X, FileAudio, Plus, ChevronUp, ChevronDown, Info } from 'lucide-react';
+import { MediaPicker, MediaPick } from './MediaPicker';
 import { useStore } from '../store';
-import { pickAudioFiles, pickFolder, persistAudioPart, persistFolder, genId, isInIframe, isAudioFile } from '../lib/fs';
+import { pickAudioFiles, persistAudioPart, persistFolder, genId, isInIframe, requestReadPermissions } from '../lib/fs';
 import { FolderRefs, AudioPart, ProjectMode } from '../types';
 
 interface SelectedAudioFile {
@@ -14,8 +15,8 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
   const { createProject, addLog } = useStore();
   const [name, setName] = useState('');
   const [audioFiles, setAudioFiles] = useState<SelectedAudioFile[]>([]);
-  const [imagesResult, setImagesResult] = useState<{ mode: ProjectMode; handle?: FileSystemDirectoryHandle; files?: File[] } | null>(null);
-  const [videosResult, setVideosResult] = useState<{ mode: ProjectMode; handle?: FileSystemDirectoryHandle; files?: File[] } | null>(null);
+  const [imagesResult, setImagesResult] = useState<MediaPick | null>(null);
+  const [videosResult, setVideosResult] = useState<MediaPick | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
 
@@ -31,32 +32,6 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
       if (e.name !== 'AbortError') {
         setError(e.message);
         addLog(`Audio pick error: ${e.message}`, 'error');
-      }
-    }
-  }, [addLog]);
-
-  const handlePickImages = useCallback(async () => {
-    try {
-      const result = await pickFolder();
-      setImagesResult(result);
-      setError('');
-    } catch (e: any) {
-      if (e.name !== 'AbortError') {
-        setError(e.message);
-        addLog(`Images folder pick error: ${e.message}`, 'error');
-      }
-    }
-  }, [addLog]);
-
-  const handlePickVideos = useCallback(async () => {
-    try {
-      const result = await pickFolder();
-      setVideosResult(result);
-      setError('');
-    } catch (e: any) {
-      if (e.name !== 'AbortError') {
-        setError(e.message);
-      addLog(`Videos folder pick error: ${e.message}`, 'error');
       }
     }
   }, [addLog]);
@@ -80,10 +55,13 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
     if (audioFiles.length === 0) { setError('Please select at least one audio file'); return; }
     if (!imagesResult && !videosResult) { setError('Please select at least an images or videos folder'); return; }
 
+    // Grant folder access inside this click (the browser needs a user gesture).
+    const dirs = [imagesResult?.handle, videosResult?.handle].filter(Boolean) as FileSystemDirectoryHandle[];
+    if (dirs.length) await requestReadPermissions(dirs);
     setCreating(true);
     setError('');
     try {
-      const mode: ProjectMode = (audioFiles[0].handle || imagesResult?.handle) ? 'native' : 'fallback';
+      const mode: ProjectMode = (audioFiles[0].handle || imagesResult?.handle || videosResult?.handle) ? 'native' : 'fallback';
 
       // Persist audio parts
       const audioParts: AudioPart[] = [];
@@ -119,8 +97,6 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const imagesCount = imagesResult?.files?.filter(f => !isAudioFile(f.name)).length || (imagesResult?.handle ? 'folder' : 0);
-  const videosCount = videosResult?.files?.filter(f => !isAudioFile(f.name)).length || (videosResult?.handle ? 'folder' : 0);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
@@ -183,30 +159,13 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
             )}
           </div>
 
-          {/* Images folder */}
-          <div>
-            <label className="block text-sm font-medium text-ink-200 mb-2">Images Folder</label>
-            <p className="text-xs text-ink-400 mb-2">Contains images named by segment number: 1.jpg, 01.png, 001.jpg, 1-1.jpg, 1_2.jpg</p>
-            <button
-              onClick={handlePickImages}
-              className="w-full flex items-center gap-3 bg-ink-750 hover:bg-ink-600 border border-ink-500 rounded-lg px-4 py-3 text-white transition-colors"
-            >
-              <Folder size={20} className="text-green-400" />
-              <span>{imagesResult ? (typeof imagesCount === 'number' ? `${imagesCount} files selected` : 'Folder selected') : 'Select images folder'}</span>
-            </button>
-          </div>
-
-          {/* Videos folder */}
-          <div>
-            <label className="block text-sm font-medium text-ink-200 mb-2">Videos Folder (optional)</label>
-            <p className="text-xs text-ink-400 mb-2">Contains videos named the same way: 1.mp4, 01.mp4, 001.mp4</p>
-            <button
-              onClick={handlePickVideos}
-              className="w-full flex items-center gap-3 bg-ink-750 hover:bg-ink-600 border border-ink-500 rounded-lg px-4 py-3 text-white transition-colors"
-            >
-              <Film size={20} className="text-purple-400" />
-              <span>{videosResult ? (typeof videosCount === 'number' ? `${videosCount} files selected` : 'Folder selected') : 'Select videos folder'}</span>
-            </button>
+          {/* Your media */}
+          <div className="space-y-3">
+            <label className="block text-sm font-medium text-ink-200">Your images & videos</label>
+            <MediaPicker title="Images" value={imagesResult} onChange={setImagesResult}
+              hint="Numbered names go to that segment (1.jpg, 01.png, 1-1.jpg, 1_2.jpg); names without a number are used in name order." />
+            <MediaPicker title="Videos (optional)" value={videosResult} onChange={setVideosResult}
+              hint="Same naming: 1.mp4, 01.mp4, 2-1.mov…" />
           </div>
 
           {error && (
