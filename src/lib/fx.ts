@@ -35,6 +35,12 @@ export const GRADES: GradeDef[] = [
     tints: [{ color: '#0f6f7c', op: 'soft-light', alpha: 0.35 }, { color: '#ff8a3d', op: 'soft-light', alpha: 0.18 }],
   },
   {
+    // modern YouTube documentary: deep teal shadows, amber highlights, crushed blacks, a little less colour
+    id: 'explorer', name: 'Explorer Doc (teal / amber)', swatch: '#1f5f6b',
+    filter: (k) => f(k, { contrast: 1.2, saturate: 0.92, brightness: 0.97 }),
+    tints: [{ color: '#0b4a57', op: 'soft-light', alpha: 0.4 }, { color: '#ff9a3d', op: 'soft-light', alpha: 0.16 }],
+  },
+  {
     id: 'vintage-film', name: 'Vintage Film', swatch: '#b08a5a',
     filter: (k) => f(k, { sepia: 0.35, contrast: 0.92, saturate: 0.8, brightness: 1.03 }),
     tints: [{ color: '#f3d9a4', op: 'multiply', alpha: 0.18 }, { color: '#2b1d10', op: 'lighten', alpha: 0.12 }],

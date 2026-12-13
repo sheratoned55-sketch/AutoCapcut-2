@@ -158,8 +158,20 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.5.1 (latest)
+          name: AutoCapcut for Windows v2.9.0 (latest)
           body: |
+            **v2.9.0 — export fixed for laptops: frames are drawn on the graphics chip (Intel UHD / Iris, AMD, NVIDIA) and converted to video there, instead of on the CPU.** At the start of a long export the app tests the graphics chip and the CPU on your project and uses the faster one. Thin laptops that dropped to ~5 frames/s are fast again; the video always keeps the frame rate you chose.
+
+            **v2.8.1 — every Documentary pack now has its own sound design (typing, stamps, projector, glitches, HUD blips, cinematic hits…) and its own chapter transition (film burn, light leak, glitch, zoom-through, wipe…); the Style tab previews each pack's animation.**
+
+            **v2.8.0 — Documentary 1 to 11: complete documentary packs, each with its own animation.** Explorer, Expedition, Chalkboard Science, Case Files, Archive Film, Prestige Streaming, Newsroom, Nature Calm, Dark Mystery, Future HUD and History Desk — each with its own intro, chapter cards, name/place supers, big numbers, statements, dates, quotes and outro, its own text animation (snap, word rise, mask, typewriter, film burn, focus pull, colour block, letter by letter, glitch, scan line), grade, captions and pacing, placed on your script automatically. Plus 21 new graphics: strip reveal, triple split, hand-drawn circles, selection boxes, floating photo cards, compare cards, dimension lines, elevation profile, altitude ladder, globe hotspot, era counter, progress card, photos on a desk, newspaper clippings with red markup, old map routes, typed captions, glitch statements, checklists and sticky notes.
+
+            **v2.7.0 — Explorer Documentary: the editing style of today's big YouTube documentary channels.** 40 new styles (wildlife, jungle expeditions, prehistoric beasts, extreme places, predators, oceans, polar & desert, evolution, insects, caves — each in Explorer / Fast Hook / Long-form / Shorts cuts): hard cuts on the narration, a new shot every ~3 s (long images are re-framed, timing never changes), orange keyword callouts instead of running subtitles, 9 new graphics (Target Lock, Radar Pulse, Detail Loupe, Orange Stat, Danger Meter, Heartbeat Line, Blueprint Grid, Map Ping, Keyword Slam) placed on the script's own numbers, places and key words, and a teal-amber grade with vignette and grain.
+
+            **v2.6.0 — new export engine: FFmpeg with Intel Quick Sync / NVIDIA / AMD, or x264 on all CPU cores.** Frames are drawn in parallel on up to 6 CPU cores and encoded by FFmpeg with your PC's video engine (each encoder is test-encoded first, with automatic fallback). Every frame is written at a constant frame rate, files are smaller at the same quality, and the progress window shows speed, encoder and time left. Measured on a 4-core PC without any graphics chip: a 30-minute 1080p video renders in about 31 minutes; with Quick Sync it is faster.
+
+            **v2.5.2 — smooth exports (every frame, steady 30/60 fps), faster on Windows, and a real documentary rhythm.** Some graphics-chip encoders (Intel Quick Sync via Windows) silently drop frames on detailed scenes — that made exports play at 12 fps and look laggy. Now the encoder must return every frame in a start test and is watched during the export; if it drops frames, the export restarts with the software encoder automatically and Auto remembers it (Export tab → Encoder: Auto / Graphics chip / Software). Frames are drawn on the CPU in parallel workers (no slow copies back from the graphics chip), each photo is decoded once and shared, projects with video clips are multi-core too, and the encoder is chosen by a quick speed test. Edits now follow documentary grammar: straight cuts within a sentence, dissolves where the narrator pauses, dips to black at chapters, and camera moves mixed without a repeating pattern.
+
             **v2.5.1 — export about 4× faster, same high quality.** Frames are drawn on several CPU cores at once, each photo is loaded once with its colour grade built in (no per-frame filters), only the photos near the current frame are kept in memory (long videos no longer need gigabytes), and the graphics chip's H.264 encoder (Intel Quick Sync / AMD / NVIDIA) is used when your PC has one — tested first, with automatic fallback. The progress bar shows frames per second and time left; the log shows the export speed.
 
             **v2.5.0 — professional documentary editing: 345 styles, 159 templates with 16 looks × 16 animations, auto-detected moments, your own templates & styles, delete + replace anything, faster and sharper.**
@@ -207,9 +219,9 @@ jobs:
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.5.1`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.9.0`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.5.1.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.5.1.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.9.0.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.9.0.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false

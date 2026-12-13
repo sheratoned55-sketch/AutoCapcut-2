@@ -68,7 +68,7 @@ export function CaptionsTab() {
   const exportSrt = () => {
     const comp = composeProject(project, presets);
     const safe = project.name.replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'captions';
-    downloadText(`${safe}.srt`, linesToSrt(comp.captionLines, (t) => comp.remap.srcToOut(t)), 'application/x-subrip');
+    downloadText(`${safe}.srt`, linesToSrt(comp.srtLines, (t) => comp.remap.srcToOut(t)), 'application/x-subrip');
   };
 
   const noWords = !project.transcript?.length;

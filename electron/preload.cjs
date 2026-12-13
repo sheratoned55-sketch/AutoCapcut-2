@@ -22,6 +22,15 @@ contextBridge.exposeInMainWorld('autocapcut', {
   exportStreamWrite: (chunk, position) => ipcRenderer.invoke('export-stream-write', { chunk, position }),
   exportStreamClose: () => ipcRenderer.invoke('export-stream-close'),
   exportStreamAbort: () => ipcRenderer.invoke('export-stream-abort'),
+  // FFmpeg export engine: frames go straight to FFmpeg (Quick Sync / NVENC / AMF / x264).
+  ffxAvailable: () => ipcRenderer.invoke('ffx-available'),
+  ffxProbe: (W, H, fps) => ipcRenderer.invoke('ffx-probe', { W, H, fps }),
+  ffxAudioOpen: () => ipcRenderer.invoke('ffx-audio-open'),
+  ffxAudioWrite: (file, chunk) => ipcRenderer.invoke('ffx-audio-write', { file, chunk }),
+  ffxStart: (opts) => ipcRenderer.invoke('ffx-start', opts),
+  ffxFrame: (data) => ipcRenderer.invoke('ffx-frame', data),
+  ffxFinish: () => ipcRenderer.invoke('ffx-finish'),
+  ffxAbort: (opts) => ipcRenderer.invoke('ffx-abort', opts),
   // Free stock media search/download (allow-listed hosts only).
   netFetch: (url, headers, as) => ipcRenderer.invoke('net-fetch', { url, headers, as }),
   // Convert any image/video format to JPG/MP4 with the bundled ffmpeg.

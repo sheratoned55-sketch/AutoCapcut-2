@@ -1,5 +1,98 @@
 # Changelog
 
+## 2.9.0
+
+**Export fixed for laptops: drawing moves to the graphics chip**
+- On thin laptops (e.g. Intel i7-8565U, 15 W, Intel UHD 620) exports had become very slow (≈ 5 frames/s, 3 h+ for a 30-minute video). The cause: since 2.5.2 every frame was drawn on the CPU — the grade's colour layers, film effects, vignette, grain and text shadows on every pixel in every worker — while the Intel graphics chip sat idle.
+- Frames are now drawn by the **graphics chip** (Intel / AMD / NVIDIA), and the conversion to video format (YUV) happens there too with a small WebGL program. Only 3 MB per 1080p frame go to FFmpeg, and no per-pixel work is left on the CPU.
+- **Self-tuning:** at the start of a long export the app draws a few real frames of your project on the graphics chip and on the CPU, times both, and uses the faster one on that computer. The choice is remembered for the session. Machines without a usable graphics chip use the CPU automatically.
+- CPU drawing is cheaper too: the grade's colour layers are baked into each picture once instead of being painted over every frame, and fewer drawing workers run when x264 needs the CPU to encode.
+- Progress text is clear: "speed 28 frames/s (video 30 fps)". The speed is how fast frames are made; the video itself always has the frame rate you chose, with every frame.
+- Export tab → Last export shows which engine drew the frames (graphics chip / CPU), why (the test result), and the encoder (Quick Sync / NVENC / AMF / x264).
+- Verified: the GPU conversion matches the CPU conversion within 1 step per pixel. Full exports on both paths have every frame and audio, and look the same (PSNR 41.8 dB).
+
+## 2.8.1
+
+**Packs sound and cut like themselves**
+- Every Documentary pack has its own sound design for its graphics, made in the app:
+  - Explorer: cinematic hit + sub drop on the intro, a slam on statements.
+  - Case Files and History Desk: typing and typewriter keys, a thud when the stamp lands, a marker scribble for the red circles.
+  - Archive Film: the projector.
+  - Dark Mystery: radio static and glitches.
+  - Future HUD: blips and data beeps.
+  - Expedition: a clock tick while the number rolls.
+  - Newsroom: swipes.
+  - Nature Calm: soft whooshes and a chime.
+  - The 21 new graphics have their own sounds too: paper slides for desk photos, marker for red circles, heartbeat, radar blips, drum hits on the triple split…
+- Every pack has its own chapter transition instead of always a dip to black: film burn (Case Files, Archive), light leak (Nature Calm, History Desk), RGB-split glitch (Dark Mystery), zoom-through (Future HUD), wipe (Newsroom), flash cut (Chalkboard).
+- Style tab: hovering a Documentary pack plays its own intro title and big number, so you can see each pack's animation before applying it.
+
+## 2.8.0
+
+**Documentary 1 – 11: complete documentary packs, each with its own animation**
+Built from frame-by-frame analyses of nine reference documentaries (big wildlife / expedition channels and a history video essay). Style tab → *Documentary Packs*; each pack also comes in **Fast Hook** and **Long-form** (30 min – 2 h) cuts — 33 styles.
+- Every pack has its own 8 graphics — Intro Title, Chapter Card, Name / Place, Big Number, Statement, Date, Quote, Outro + comment card — and its **own way of moving**:
+  1. **Explorer** — heavy white caps, one orange word, titles snap in (95 → 100 %) on black.
+  2. **Expedition** — navy panels, bracket corners, words rise one by one, numbers roll like an odometer.
+  3. **Chalkboard Science** — charcoal board, lines rise out of a mask, hand-drawn underlines.
+  4. **Case Files** — typewriter text with a cursor, red CONFIDENTIAL stamp.
+  5. **Archive Film** — sepia serif that burns in with a soft film glow, double rules.
+  6. **Prestige Streaming** — wide-spaced Didot that pulls into focus, red underline.
+  7. **Newsroom** — a colour block wipes across and leaves the text behind.
+  8. **Nature Calm** — thin type appearing letter by letter, slow dissolves.
+  9. **Dark Mystery** — RGB-split glitch entrances, red boxes.
+  10. **Future HUD** — a cyan scan line reveals the text, grid, REC corner marks.
+  11. **History Desk** — photos and clippings on a dark felt desk, typewriter captions, red editor's marker circles and underlines.
+- Packs place their graphics on the script automatically: a hook title from the first sentence (name in the accent colour), chapters by length (about one per 2 minutes), numbers / dates / places / people / quotes / key statements where they are said, and the outro reserved at the end. Each pack sets its own grade, captions, camera moves, pacing, shot rhythm and sound flavour.
+- **21 new standalone graphics** (277 templates in total):
+  - Explorer group: Strip Reveal, Triple Split, Hand-drawn Circle, Selection Box, Floating Photo Card, Rounded Compare, Dimension Line, Elevation Profile, Altitude Ladder, Globe Hotspot, Era Counter, Progress Card.
+  - History Desk group: Photo on the Desk, Desk Collage + Note, Newspaper Clipping (red marker box + stamp), Old Map Route, Red Marker Circle, Typed Caption Box, Glitch Turn Statement, Self-ticking Checklist, Sticky Note.
+- New look **History Desk** (cold slate grade, heavy grain, dust, vignette) and caption style **Keyword Callouts · red**.
+- Fixes:
+  - "1500 kilometres" is no longer mistaken for a year.
+  - SRT export always contains the full subtitles, also when the screen shows keyword callouts.
+
+## 2.7.0
+
+**Explorer Documentary — the editing style of today's big YouTube documentary channels**
+Measured on four reference videos (17–34 min, 0.2–4.5 M views): a hard cut ~95% of the time, a new shot every 2.5–3 s (faster in the first 30 s), slow push-ins and pans, white heavy capitals with one orange key word instead of running subtitles, target rings / radar pulses / loupes / danger meters, teal-amber grade with deep blacks, vignette and light grain, and a whoosh only when text appears. All of that is now in the app:
+- **40 new styles** (Style tab → *Explorer Documentary*): Wildlife Explorer, Deep Jungle Expedition, Prehistoric Beasts, Extreme Places, Apex Predators, Ocean Depths, Polar & Desert Survival, Evolution Explained, Insects & Tiny Monsters, Caves & Underground — each in 4 cuts: **Explorer** (~3 s shots), **Fast Hook** (~2.2 s, punch-ins), **Long-form** (~4 s, for 30 min – 2 h videos) and **Shorts** (~1.8 s). 385 styles in total.
+- **Shot rhythm** (Animation → Auto motion): a long image is shown as several shots — a hard cut to a new framing (wide → close on another part of the picture) with its own camera move — like an editor re-framing a photo. Image timing never changes; framing never shows an edge.
+- **YouTube documentary pacing** (When transitions happen → *hard cuts*): straight cuts on the narration, a dip to black only at a chapter or a very long pause, an occasional short dissolve.
+- **Keyword callouts** (two new caption styles): only the strongest word of a sentence pops up — a number keeps its unit ("1500 KILOMETRES", "90 PERCENT"), names and strong words in orange — never closer than 2.6 s apart and never on top of a template graphic.
+- **9 Explorer templates** (168 in total): Keyword Slam, Orange Stat (counts up), Target Lock, Radar Pulse, Detail Loupe (magnifies part of your picture), Danger Meter, Heartbeat Line, Blueprint Grid, Map Ping. New template look **Explorer Orange**.
+- Explorer styles place graphics on the script's own important moments (numbers, places, dates, key words) automatically; pins / targets only point at real names from the script, other graphics keep clean wording.
+- New colour look **Explorer Documentary** (teal shadows, amber highlights, crushed blacks, vignette, light grain).
+
+## 2.6.0
+
+**New export engine (desktop app): FFmpeg, all CPU cores + the graphics chip**
+- Exports in the desktop app now go through FFmpeg (bundled): frames are drawn in parallel on the CPU cores, turned into raw video and handed to FFmpeg, which encodes them with the PC's own video engine — **Intel Quick Sync** (Intel graphics, e.g. i5/i7 laptops), **NVIDIA NVENC** or **AMD AMF** — or with **x264 on all CPU cores** when there is no working graphics encoder. Each encoder is test-encoded first; if one fails during an export, the next one takes over automatically.
+- FFmpeg writes every frame it is given at a constant frame rate — no dropped frames, no 12 fps files.
+- Uses the whole PC: up to 6 drawing cores (was 4) plus the encoder on its own threads. Measured on a 4-core cloud PC **without** a graphics chip: a 30-minute 1080p30 documentary edit renders at a steady 29 frames/s ≈ 31 minutes (real time); 40 s takes 36 s. With Quick Sync / NVENC the encoder no longer competes with drawing, so it is faster still.
+- Smaller files at the same quality (x264 CRF 20 with a bitrate cap; ≈ 12 Mbps for 1080p), AAC 192k audio, web-optimised (fast start). No tool names inside the file.
+- Photos are now always prepared on the CPU, avoiding a slow per-frame copy back from the graphics chip on Windows.
+- The progress window updates without re-drawing the whole editor (less work on the main thread); it shows frames, speed, encoder and time left (hours for long videos).
+- The browser version keeps the previous engine (WebCodecs); the desktop app falls back to it automatically if FFmpeg cannot run.
+
+## 2.5.2
+
+**Smooth exports — every frame, steady frame rate**
+- Some graphics-chip encoders (e.g. Intel Quick Sync through Windows Media Foundation) silently drop frames on detailed scenes (film grain, busy photos), so exports played at ~12 fps and looked laggy. The encoder now runs in variable-bitrate mode, must return 60 of 60 frames in a start test, and is watched during the export (frames in vs frames out). If it drops frames, the export restarts automatically with the software encoder and Auto remembers that for next time.
+- Export tab → **Encoder**: Auto (fastest that keeps every frame) / Graphics chip / Software, plus "Try hardware again". Verified: exported files have exactly duration × fps frames and no timing gaps.
+
+**Faster on Windows**
+- Render workers draw on the CPU (no slow per-frame copy back from the graphics chip); each worker uses its own core.
+- Each photo is decoded, resized and colour-graded once on the main thread and shared with all workers (was: every worker decoded every photo again).
+- Projects with video clips are multi-core too: only frames that show a video are drawn on the main thread.
+- For longer exports the hardware and software encoders are timed on test frames and the faster one (that keeps every frame) is used.
+- Measured: 40 s of 1080p30 documentary edit — 124 s (2.5.0) → 31 s (2.5.1) → 22 s (2.5.2) on a 4-core PC without a graphics card; a 37 s project with a video clip 15.7 s → 10.8 s.
+- Export tab shows the last export's speed, cores, encoder and frames written.
+
+**Documentary rhythm instead of repetition**
+- New **documentary pacing** (Animation → Auto motion → When transitions happen): straight cuts within a sentence, a dissolve where the narrator pauses (sometimes the style's film burn / light leak), a dip to black at a chapter or a long pause. Used automatically by styles with calm transitions; "On every image change" remains for Shorts / energetic styles.
+- Camera moves are mixed without a fixed cycle: no move repeats within three images, tall pictures prefer tilts, wide ones pans, and each image moves at its own slightly different strength.
+
 ## 2.5.1
 
 **Export about 4× faster, same high quality**

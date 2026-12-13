@@ -6,6 +6,7 @@ import {
   Star, Shuffle, Wand2, Search
 } from 'lucide-react';
 import { useStore } from '../store';
+import { useExportLive } from '../lib/exportlive';
 import { Segment, Clip, CapCutTemplate, AnimCategory, ClipAnim, ClipTransition, VideoExportSettings, ResolutionPreset, AspectRatio, ImageFit } from '../types';
 import { parseScriptFull, detectScriptMode, parseSegments, verifySegmentFill, segmentPreview, type SegmentVerification } from '../lib/matching';
 import { ValidationReport } from '../lib/export';
@@ -1696,8 +1697,11 @@ export function VideoExportSection() {
 
 // Global export overlay — visible on every tab while a render is running.
 export function ExportOverlay() {
-  const { videoExportState: st, cancelVideoExport, revealLastExport, nativeExport } = useStore();
-  if (!st) return null;
+  const { videoExportState: st0, cancelVideoExport, revealLastExport, nativeExport } = useStore();
+  const live = useExportLive();
+  if (!st0) return null;
+  // while running, progress comes from the light live channel (no app-wide re-render)
+  const st = st0.active && !st0.done && !st0.error && live.message ? { ...st0, progress: live.progress, message: live.message } : st0;
   const pct = Math.round(st.progress * 100);
   return (
     <div className="fixed inset-x-0 top-0 z-50 flex justify-center px-4 pointer-events-none">

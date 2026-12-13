@@ -5,7 +5,7 @@ import { MotionStyleId, AspectRatio, AudioMixSettings, AutoAnimationSettings, Gr
 import { GRADES, DEFAULT_GRADE, DEFAULT_AUTO_ANIM, gradeFilter, MOTION_STYLES } from '../../lib/fx';
 import { DEFAULT_AUDIO_MIX, SFX_LIBRARY, SFX_CATEGORIES, synthSfx } from '../../lib/audiomix';
 import { SOUND_FLAVORS, flavorForPack } from '../../lib/sounddesign';
-import { composeProject } from '../../lib/compose';
+import { composeProject, transitionPacing } from '../../lib/compose';
 import { videoStyle } from '../../lib/videostyles';
 import { RESOLUTIONS, frameDims, estimateExportBytes, formatBytes } from '../../lib/render';
 import { AnimationPanel, ExportPanel, useImageUrls } from '../EditorScreen';
@@ -97,6 +97,22 @@ export function AnimationTab() {
           <Toggle checked={a.punchIn} onChange={(v) => set({ punchIn: v })} label="Keyword punch-in" hint="Quick push-in on important words" />
           <Select label="Transitions" value={a.transition} onChange={(v) => set({ transition: v as AutoAnimationSettings['transition'], transitionSet: undefined })}
             options={[{ value: 'auto', label: 'Auto (by style)' }, { value: 'crossfade', label: 'Crossfade' }, { value: 'zoom-cut', label: 'Zoom cut' }, { value: 'film-burn', label: 'Film burn' }, { value: 'slide', label: 'Slide' }, { value: 'none', label: 'None' }]} />
+          <Select label="When transitions happen" value={a.pacing || ''} onChange={(v) => set({ pacing: (v || undefined) as AutoAnimationSettings['pacing'] })}
+            options={[
+              { value: '', label: `Auto (${{ documentary: 'documentary pacing', 'hard-cut': 'YouTube documentary hard cuts', 'every-cut': 'every image change' }[transitionPacing(project)]})` },
+              { value: 'hard-cut', label: 'YouTube documentary — ~95% hard cuts, dip to black at chapters' },
+              { value: 'documentary', label: 'Classic documentary — cuts; dissolve on pauses; dip to black at chapters' },
+              { value: 'every-cut', label: 'On every image change (Shorts / energetic)' },
+            ]} />
+          <Select label="Shot rhythm" value={String(a.shotLength || 0)} onChange={(v) => set({ shotLength: Number(v) || undefined })}
+            options={[
+              { value: '0', label: 'Off — one shot per image' },
+              { value: '1.8', label: 'Very fast — new framing every ~1.8 s (Shorts)' },
+              { value: '2.2', label: 'Fast — every ~2.2 s' },
+              { value: '3', label: 'YouTube documentary — every ~3 s' },
+              { value: '4', label: 'Calm — every ~4 s (long-form)' },
+            ]} />
+          <p data-qa="shot-rhythm-hint" className="text-2xs text-ink-400 -mt-1">Long images are re-framed (wide → close on another part, new camera move) with a hard cut. Image timing never changes.</p>
           <Slider label="Transition duration" value={a.transitionDuration} min={0.15} max={1.5} step={0.05} onChange={(v) => set({ transitionDuration: v })} disabled={a.transition === 'none'} format={(v) => `${v.toFixed(2)}s`} />
         </div>
       </Section>}
@@ -295,6 +311,24 @@ export function ExportTab() {
           <span className="block text-xs text-ink-200 mb-1">Frame rate</span>
           <Segmented value={String(ve.fps) as '30' | '60'} onChange={(v) => set({ fps: Number(v) as 30 | 60 })} options={[{ value: '30', label: '30 fps' }, { value: '60', label: '60 fps' }]} />
         </div>
+        <div data-qa="encoder-pref">
+          <Select label="Encoder" value={store.settings?.exportEncoder || 'auto'}
+            onChange={(v) => store.saveSettings({ ...(store.settings || { draftsRootPath: '', username: '' }), exportEncoder: v as 'auto' | 'hardware' | 'software', hwEncoderDropsFrames: false })}
+            options={[
+              { value: 'auto', label: 'Auto — fastest that keeps every frame (recommended)' },
+              { value: 'hardware', label: 'Graphics chip (Intel Quick Sync / AMD / NVIDIA)' },
+              { value: 'software', label: 'Software (CPU) — always smooth' },
+            ]} />
+          {store.settings?.hwEncoderDropsFrames && (store.settings?.exportEncoder || 'auto') === 'auto' && (
+            <p className="text-2xs text-amber-400 mt-1">Your graphics chip's encoder dropped frames once, so Auto now uses the software encoder (smooth video).
+              <button className="ml-1 text-accent hover:text-accent-hover" onClick={() => store.saveSettings({ ...(store.settings || { draftsRootPath: '', username: '' }), hwEncoderDropsFrames: false })}>Try hardware again</button></p>
+          )}
+        </div>
+        {store.lastExportStats && (
+          <p className="text-2xs text-ink-300 bg-ink-900 border border-ink-600 rounded px-2 py-1.5" data-qa="last-export">
+            <b className="text-white">Last export:</b> {store.lastExportStats.text}
+          </p>
+        )}
         <Select label="Image fit" value={ve.imageFit} onChange={(v) => set({ imageFit: v as ImageFit })}
           options={[{ value: 'cover', label: 'Cover (fill, may crop)' }, { value: 'contain', label: 'Contain (letterbox)' }, { value: 'fill', label: 'Stretch' }]} />
         <div>

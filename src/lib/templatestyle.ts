@@ -50,6 +50,7 @@ export const TEMPLATE_LOOKS: TemplateLook[] = [
   L('ocean', 'Ocean Blue', 'Sky blue accent, clean Verdana', '#38bdf8', '#0ea5e9', { sans: 'Verdana, "Segoe UI", sans-serif' }, '#061826'),
   L('paper', 'Old Paper', 'Brown ink, book serif, faded colour', '#8b5a2b', '#9b2226', { serif: '"Book Antiqua", "Palatino Linotype", Georgia, serif', sans: '"Book Antiqua", Georgia, serif' }, '#2b2015', 'sepia(0.35) saturate(0.85)'),
   L('luxe', 'Gold Luxe', 'Metallic gold, Didot serif', '#d4af37', '#b8860b', { serif: 'Didot, "Bodoni MT", Georgia, serif', sans: '"Segoe UI", Arial, sans-serif' }, '#0d0b06'),
+  L('explorer', 'Explorer Orange', 'White heavy caps with an orange key word — modern YouTube documentary', '#ff8a2a', '#ff4d2e', { sans: '"Segoe UI", Arial, sans-serif', impact: '"Segoe UI Black", "Arial Black", Impact, sans-serif', serif: '"Segoe UI Semibold", "Segoe UI", Arial, sans-serif' }, '#0c1418'),
   L('neon', 'Neon Night', 'Magenta + cyan, punchy colour', '#ff3df2', '#00e5ff', { impact: 'Impact, "Arial Black", sans-serif' }, '#0a0012', 'saturate(1.25)'),
 ];
 

@@ -168,7 +168,8 @@ export function TemplateTab({ selectedId, onSelect }: { selectedId?: string; onS
   };
   const addFound = () => {
     if (!found) return;
-    const fresh = found.filter((m) => keep.has(m.id)).map(momentToInstance);
+    const explorer = (project.templateLook?.look || '') === 'explorer';
+    const fresh = found.filter((m) => keep.has(m.id)).map((m) => momentToInstance(m, explorer));
     save([...list.filter((t) => !t.detected), ...fresh]);
     setFound(null);
   };

@@ -8,8 +8,15 @@ import { transcribeNative, nativeAvailable } from './lib/native';
 import { parseMediaName, naturalSort, buildTimeline } from './lib/matching';
 import { exportCapCutDraft, exportSrtCsv, importTemplateFromFolder, simulateExportWithMockTemplate, ValidationReport } from './lib/export';
 import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal, frameDims } from './lib/render';
-import { SourceWindow } from './lib/exportsources';
-import { FramePool, canRenderInParallel, workerCount } from './lib/exportpool';
+import { SourceWindow, SharedDecoder } from './lib/exportsources';
+import { FramePool, canRenderInParallel, workerCount, mainThreadMask } from './lib/exportpool';
+import { DEFAULT_GRADE } from './lib/fx';
+import type { GradePresetId } from './types';
+
+/** Per session: which draws faster on this computer (graphics chip or CPU), per output size. */
+const renderChoice = new Map<string, { mode: 'gpu' | 'cpu'; why: string }>();
+import { exportWithFfmpeg, pickFfmpegEncoder, FfmpegBridge, FfxPref } from './lib/ffrender';
+import { exportLive } from './lib/exportlive';
 import { catalogFor } from './lib/animations';
 import { composeProject, buildRenderCtx, templatePhotoIds, findMedia } from './lib/compose';
 import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUDIO_MIX } from './lib/audiomix';
@@ -83,6 +90,7 @@ interface StoreContextValue {
   setTransitionDuration: (transId: string, duration: number) => Promise<void>;
   // ─── Video export (lifted so it survives tab switches) ───
   videoExportState: VideoExportState | null;
+  lastExportStats: { at: number; text: string; fps: number; encoder: string } | null;
   startVideoExport: (settings: VideoExportSettings) => Promise<void>;
   cancelVideoExport: () => void;
   /** Desktop app: chosen export folder + last saved file + helpers. */
@@ -91,7 +99,7 @@ interface StoreContextValue {
   lastExportPath: string | null;
   pickVideoExportFolder: () => Promise<void>;
   revealLastExport: () => void;
-  exportVideo: (settings: VideoExportSettings, onProgress: (f: number, m: string) => void, signal: CancelSignal, nativeSink?: { write: (chunk: Uint8Array, position: number) => Promise<unknown> }) => Promise<Blob | null>;
+  exportVideo: (settings: VideoExportSettings, onProgress: (f: number, m: string) => void, signal: CancelSignal, nativeSink?: { write: (chunk: Uint8Array, position: number) => Promise<unknown> }, forceSoftware?: boolean, ff?: { filename: string }) => Promise<Blob | null | { path: string }>;
   importTemplate: () => Promise<CapCutTemplate | null>;
   templates: CapCutTemplate[];
   loadTemplates: () => Promise<void>;
@@ -191,6 +199,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const appSettingsRef = useRef<AppSettings | null>(null);
   appSettingsRef.current = settings;
   const [videoExportState, setVideoExportState] = useState<VideoExportState | null>(null);
+  const [lastExportStats, setLastExportStats] = useState<{ at: number; text: string; fps: number; encoder: string } | null>(null);
   const exportCancelRef = useRef<CancelSignal>({ cancelled: false });
   const nativeBridge = (typeof window !== 'undefined' ? (window as any).autocapcut : null) || null;
   const nativeExport = !!(nativeBridge && nativeBridge.getExportDir);
@@ -1245,7 +1254,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     onProgress: (f: number, m: string) => void,
     signal: CancelSignal,
     nativeSink?: { write: (chunk: Uint8Array, position: number) => Promise<unknown> },
-  ): Promise<Blob | null> => {
+    forceSoftware = false,
+    ff?: { filename: string },
+  ): Promise<Blob | null | { path: string }> => {
     if (!currentProject) throw new Error('No project open');
     const project = currentProject;
     if (!project.processed || project.clips.length === 0) {
@@ -1313,39 +1324,165 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const duckEnv = duckEnvelope(project.transcript || [], comp.remap, mix.duckStrength, mix.duck && !!music);
     if (!comp.remap.identity) addLog(`Silence remover: ${(project.audioDuration - comp.remap.outDuration).toFixed(1)}s of pauses cut.`);
 
-    // Pictures for frames drawn on this thread (projects with video clips, or no workers).
+    // Pictures for frames drawn on this thread (frames showing a video clip, or no workers).
     const win = new SourceWindow(project, blobs, outW, outH, comp.hooks.filterFor);
+    const decoder = new SharedDecoder(project, blobs, outW, outH, comp.hooks.filterFor);
     let pool: FramePool | null = null;
+    const appS = appSettingsRef.current;
+    const encoderPref = forceSoftware || appS?.hwEncoderDropsFrames && (appS?.exportEncoder || 'auto') === 'auto' ? 'software' : (appS?.exportEncoder || 'auto');
     const presets = appSettingsRef.current?.captionPresets || [];
+    const mixerFactory = (audioBuffer || music) ? (sampleRate: number, channels: number) => new AudioMixer({
+      voice: audioBuffer, sampleRate, channels, mix, remap: comp.remap, music, duckEnv, sfx: comp.sfx,
+    }) : undefined;
+    const renderCtxFactory = (getSource: (id: string) => DrawSource | null, W: number, H: number) => {
+      const rc = buildRenderCtx(project, comp, (id) => win.get(id) || getSource(id), W, H);
+      const orig = rc.filterFor;
+      if (orig) rc.filterFor = (id, src) => (win.isBaked(id) ? 'none' : orig(id, src));
+      return rc;
+    };
+    // The grade's colour layers per picture (baked into the pictures when the CPU draws).
+    const gradeAll = { ...DEFAULT_GRADE, ...(project.grade || {}) };
+    const tintOf = (id: string): { preset: GradePresetId; intensity: number } | null => {
+      const preset = (gradeAll.perClip?.[id] || gradeAll.preset) as GradePresetId;
+      return preset && preset !== 'none' ? { preset, intensity: gradeAll.intensity ?? 1 } : null;
+    };
+    const hc = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
+    // CPU drawing: leave cores for x264 when the CPU also encodes
+    const workersFor = (mode: 'gpu' | 'cpu', cpuEncoder: boolean) => mode === 'gpu'
+      ? Math.max(1, Math.min(3, hc - 1))
+      : cpuEncoder ? Math.max(1, Math.min(4, Math.floor(hc / 2))) : workerCount();
+    const startPool = async (mode: 'gpu' | 'cpu', n: number, totalFrames: number, W: number, H: number, fps: number, mask: Uint8Array, output: 'videoframe' | 'i420') => {
+      decoder.setTintBake(mode === 'cpu' ? tintOf : null);
+      const p = new FramePool(totalFrames, W * H > 2_100_000 ? 4 : 8);
+      await p.start(n, { project, presets, decoder, W, H, fps, mask, output, render: mode, tintsBaked: mode === 'cpu' });
+      return p;
+    };
+    /** Frames per second a pool delivers (after a short warm-up), measured for ~2 s. */
+    const measure = async (p: FramePool, totalFrames: number, mask: Uint8Array) => {
+      let i = 0, got = 0, t0 = 0;
+      const limit = Math.min(totalFrames, 240);
+      while (i < limit) {
+        const f = await p.next(i);
+        i++;
+        if (f === null) continue;
+        got++;
+        if (got === 6) t0 = performance.now();
+        if (got > 6 && performance.now() - t0 > 2200) break;
+      }
+      void mask;
+      return got > 7 && t0 ? ((got - 6) * 1000) / (performance.now() - t0) : 0;
+    };
+    const parallel = (output: 'videoframe' | 'i420', cpuEncoder = false) => canRenderInParallel(project) ? async (totalFrames: number, W: number, H: number, fps: number) => {
+      try {
+        const mask = mainThreadMask(project, totalFrames, fps, (t) => (comp.remap.identity ? t : comp.remap.outToSrc(t)));
+        (pool as FramePool | null)?.dispose(); pool = null;
+        let mode: 'gpu' | 'cpu' = 'cpu';
+        let why = '';
+        if (output === 'i420') {
+          // Which draws faster on THIS computer: the graphics chip or the CPU cores?
+          const key = `${W}x${H}|${cpuEncoder}`;
+          const known = renderChoice.get(key);
+          const forced = (globalThis as { __acRender?: 'gpu' | 'cpu' }).__acRender; // support / tests
+          if (forced) { mode = forced; why = 'forced'; }
+          else if (known) { mode = known.mode; why = known.why; }
+          else {
+            onProgress(0.08, 'Testing the graphics chip and the CPU on your project…');
+            const gn = workersFor('gpu', cpuEncoder), cn = workersFor('cpu', cpuEncoder);
+            let gpuRate = 0, cpuRate = 0, gpuName = '';
+            const gp = await startPool('gpu', gn, totalFrames, W, H, fps, mask, output);
+            const usable = !!gp.info?.gpuYuv && gp.info.software === false;
+            gpuName = gp.info?.renderer || '';
+            if (usable) gpuRate = totalFrames > fps * 45 ? await measure(gp, totalFrames, mask) : 1;
+            gp.dispose();
+            if (usable && totalFrames > fps * 45) {
+              const cp = await startPool('cpu', cn, totalFrames, W, H, fps, mask, output);
+              cpuRate = await measure(cp, totalFrames, mask);
+              cp.dispose();
+            }
+            mode = usable && gpuRate >= cpuRate ? 'gpu' : 'cpu';
+            why = !usable ? `graphics chip not usable for drawing${gpuName ? ` (${gpuName})` : ''}` : totalFrames <= fps * 45 ? `graphics chip (${gpuName})` : `test: graphics chip ${gpuRate.toFixed(0)} vs CPU ${cpuRate.toFixed(0)} frames/s${gpuName ? ` · ${gpuName}` : ''}`;
+            renderChoice.set(key, { mode, why });
+          }
+        }
+        const n = workersFor(mode, cpuEncoder);
+        onProgress(0.09, `Starting ${n} render workers (${mode === 'gpu' ? 'graphics chip' : 'CPU'} drawing)…`);
+        pool = await startPool(mode, n, totalFrames, W, H, fps, mask, output);
+        lastRender = { mode, n, why };
+        const onMain = mask.reduce((a, b) => a + b, 0);
+        addLog(`Export: drawing on the ${mode === 'gpu' ? 'graphics chip' : 'CPU'} with ${n} worker${n > 1 ? 's' : ''} (${why || 'default'})${onMain ? ` — ${Math.round((onMain / totalFrames) * 100)}% of frames show a video clip and are drawn on the main thread` : ''}.`);
+        return pool;
+      } catch (e: any) {
+        addLog(`Parallel export not available (${e?.message || e}) — using one core.`, 'warn');
+        (pool as FramePool | null)?.dispose(); pool = null;
+        decoder.setTintBake(null);
+        return null;
+      }
+    } : undefined;
+    let lastRender: { mode: 'gpu' | 'cpu'; n: number; why: string } | null = null;
+
+    // ── Desktop app: FFmpeg engine (Quick Sync / NVENC / AMF / x264) ──
+    const bridge = nativeBridge as FfmpegBridge | null;
+    if (ff && bridge?.ffxAvailable && await bridge.ffxAvailable().catch(() => false)) {
+      const pref: FfxPref = forceSoftware ? 'software' : (appS?.exportEncoder || 'auto');
+      const avoid: string[] = [];
+      try {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          onProgress(0.01, 'Checking which video encoders this PC has…');
+          const pick = await pickFfmpegEncoder(bridge, outW, outH, settings.fps, pref, avoid);
+          if (!pick.chosen) {
+            addLog(`FFmpeg export: no working encoder (${pick.all.map((e) => `${e.encoder}: ${e.ok ? 'ok' : e.error || 'failed'}`).join('; ')}) — using the built-in encoder.`, 'warn');
+            break;
+          }
+          const enc = pick.chosen;
+          addLog(`Export engine: FFmpeg · ${enc.label} (${pick.all.filter((e) => e.ok).map((e) => `${e.encoder} ${e.fps} fps`).join(', ')} in test).`);
+          try {
+            const res = await exportWithFfmpeg({
+              bridge, filename: ff.filename, encoder: enc.encoder, encoderLabel: enc.hw ? enc.label.replace(/ \(.*\)$/, '') : 'x264',
+              renderCtxFactory, beforeFrame: (t) => win.ensure(t), frameSourceFactory: parallel('i420', !enc.hw),
+              remap: comp.remap, mixerFactory,
+              clips: project.clips, audioDuration: project.audioDuration, clipAnimations: project.clipAnimations || {}, transitions: project.transitions || {},
+              imageBitmaps: new Map(), videoElements, audioBuffer, settings, onProgress, signal,
+            });
+            const fpsDone = res.frames / Math.max(0.001, res.seconds);
+            const lr = lastRender as { mode: 'gpu' | 'cpu'; n: number; why: string } | null;
+            const msg = `speed ${fpsDone.toFixed(0)} frames/s (video ${settings.fps} fps) · ${res.frames} frames in ${Math.floor(res.seconds / 3600) ? `${Math.floor(res.seconds / 3600)} h ` : ''}${Math.floor((res.seconds % 3600) / 60)} min ${Math.round(res.seconds % 60)} s · ${lr ? `${lr.mode === 'gpu' ? 'graphics chip' : 'CPU'} drawing ×${lr.n} (${lr.why})` : '1 core drawing'} · FFmpeg ${enc.label} · every frame encoded`;
+            addLog(`Export speed: ${msg}`);
+            setLastExportStats({ at: Date.now(), text: msg, fps: fpsDone, encoder: enc.label });
+            addLog(`Video export complete: ${settings.resolution} @ ${settings.fps}fps → ${res.path}`);
+            tempUrls.forEach((u) => URL.revokeObjectURL(u));
+            win.close(); decoder.close(); (pool as FramePool | null)?.dispose();
+            return { path: res.path };
+          } catch (e: any) {
+            if (/^FFMPEG_FAILED/.test(e?.message || '') && enc.encoder !== 'libx264') {
+              addLog(`${enc.label} failed (${e.message.replace('FFMPEG_FAILED: ', '').slice(0, 200)}) — trying the next encoder.`, 'warn');
+              avoid.push(enc.encoder);
+              continue;
+            }
+            throw e;
+          }
+        }
+      } catch (e: any) {
+        tempUrls.forEach((u) => URL.revokeObjectURL(u));
+        win.close(); decoder.close(); (pool as FramePool | null)?.dispose();
+        throw e;
+      }
+    }
+
     try {
       const blob = await renderVideoToMp4({
-        renderCtxFactory: (getSource, W, H) => {
-          const rc = buildRenderCtx(project, comp, (id) => win.get(id) || getSource(id), W, H);
-          const orig = rc.filterFor;
-          if (orig) rc.filterFor = (id, src) => (win.isBaked(id) ? 'none' : orig(id, src));
-          return rc;
-        },
+        renderCtxFactory,
         beforeFrame: (t) => win.ensure(t),
-        // Image-only projects: draw frames on several CPU cores at once.
-        frameSourceFactory: canRenderInParallel(project) ? async (totalFrames, W, H, fps) => {
-          const n = workerCount();
-          try {
-            onProgress(0.13, `Starting ${n} render workers…`);
-            pool = new FramePool(totalFrames, W * H > 2_100_000 ? 4 : 8);
-            await pool.start(n, { project, presets, blobs, W, H, fps });
-            addLog(`Export: drawing frames on ${n} CPU core${n > 1 ? 's' : ''} in parallel.`);
-            return pool;
-          } catch (e: any) {
-            addLog(`Parallel export not available (${e?.message || e}) — using one core.`, 'warn');
-            (pool as FramePool | null)?.dispose(); pool = null;
-            return null;
-          }
-        } : undefined,
-        onStats: (st) => addLog(`Export speed: ${st.fps.toFixed(0)} frames/s · ${st.frames} frames in ${st.seconds.toFixed(0)} s · ${st.parallel ? 'multi-core' : 'single-core'} drawing · ${st.encoder} H.264 encoder.`),
+        // Draw frames on several CPU cores at once (frames showing a video clip are drawn here).
+        frameSourceFactory: parallel('videoframe'),
+        encoderPref,
+        encoderReason: forceSoftware || appS?.hwEncoderDropsFrames ? "your graphics chip's encoder dropped frames, so every frame now goes through the software encoder" : undefined,
+        onStats: (st) => {
+          const msg = `${st.fps.toFixed(0)} frames/s · ${st.frames} frames in ${Math.floor(st.seconds / 60)} min ${Math.round(st.seconds % 60)} s · ${st.parallel ? `${workerCount()} CPU cores drawing` : '1 core drawing'} · ${st.encoder} H.264 encoder (${st.note}) · ${st.outFrames}/${st.frames} frames written`;
+          addLog(`Export speed: ${msg}`);
+          setLastExportStats({ at: Date.now(), text: msg, fps: st.fps, encoder: st.encoder });
+        },
         remap: comp.remap,
-        mixerFactory: (audioBuffer || music) ? (sampleRate, channels) => new AudioMixer({
-          voice: audioBuffer, sampleRate, channels, mix, remap: comp.remap, music, duckEnv, sfx: comp.sfx,
-        }) : undefined,
+        mixerFactory,
         clips: project.clips,
         audioDuration: project.audioDuration,
         clipAnimations: project.clipAnimations || {},
@@ -1363,9 +1500,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       tempUrls.forEach((u) => URL.revokeObjectURL(u));
       win.close();
+      decoder.close();
       (pool as FramePool | null)?.dispose();
     }
-  }, [currentProject, collectMediaBlobs, resolveAllAudioBlobs, addLog]);
+  }, [currentProject, collectMediaBlobs, resolveAllAudioBlobs, addLog, nativeBridge]);
+
 
   // Lifted export runner: lives in the store so it keeps running when the user
   // switches editor tabs, and drives a global progress overlay.
@@ -1380,6 +1519,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const filename = `${safeName}_${settings.resolution}_${settings.fps}fps${ratioTag}.mp4`;
     const prefix = job ? `(${job.index + 1}/${job.total}) ${settings.aspectRatio} — ` : '';
     if (!job || job.index === 0) exportCancelRef.current = { cancelled: false };
+    const live = (f: number, m: string) => exportLive.set(f, prefix + m);
+    exportLive.set(0, prefix + 'Starting…');
+
+    // Desktop app with FFmpeg: the fastest engine, writes the MP4 itself.
+    if (nativeBridge?.ffxAvailable && await nativeBridge.ffxAvailable().catch(() => false)) {
+      setVideoExportState({ active: true, progress: 0, message: 'Starting…' });
+      try {
+        const r = await exportVideo(settings, live, exportCancelRef.current, undefined, false, { filename });
+        if (r && 'path' in r) {
+          setLastExportPath(r.path);
+          const more = job && job.index < job.total - 1;
+          setVideoExportState({ active: !!more, progress: 1, message: `${prefix}Saved to ${r.path}`, done: !more });
+          if (!more) setTimeout(() => setVideoExportState((st) => (st && st.done ? null : st)), 10000);
+          return true;
+        }
+        // no working FFmpeg encoder: continue below with the built-in encoder
+      } catch (e: any) {
+        if (e.message === 'Export cancelled') { setVideoExportState(null); return false; }
+        addLog(`Video export failed: ${e.message}`, 'error');
+        setVideoExportState({ active: false, progress: 0, message: '', error: /enospc|no space|disk( is)? full/i.test(e.message || '') ? 'Your disk is full — free space or pick another drive (Save to → Change…), then export again.' : e.message });
+        setTimeout(() => setVideoExportState((st) => (st && st.error ? null : st)), 12000);
+        return false;
+      }
+    }
 
     // Prefer streaming straight to disk (desktop app) — no giant Blob in RAM,
     // and a disk-full error surfaces cleanly. Falls back to a download.
@@ -1401,12 +1564,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ? 'Your disk is full — free space or pick another drive (Save to → Change…), then export again.'
       : m;
     try {
-      const blob = await exportVideo(
-        settings,
-        (f, m) => setVideoExportState({ active: true, progress: f, message: prefix + m }),
-        exportCancelRef.current,
-        sink,
-      );
+      let blob: Blob | null;
+      try {
+        blob = await exportVideo(settings, live, exportCancelRef.current, sink) as Blob | null;
+      } catch (e: any) {
+        if (!/^ENCODER_DROPPED_FRAMES/.test(e?.message || '')) throw e;
+        // The graphics chip's encoder skipped frames (stuttering video). Start
+        // again with the software encoder and remember this for next time.
+        addLog(`${e.message.replace('ENCODER_DROPPED_FRAMES: ', '')} — exporting again with the software encoder (every frame kept). Future exports use it automatically.`, 'warn');
+        {
+          const next = { ...(appSettingsRef.current || { draftsRootPath: '', username: '' }), hwEncoderDropsFrames: true };
+          await setSetting('appSettings', next); appSettingsRef.current = next; setSettings(next);
+        }
+        if (sink) {
+          try { await nativeBridge.exportStreamAbort(); } catch { /* ignore */ }
+          savePath = await nativeBridge.exportStreamOpen(filename);
+        }
+        setVideoExportState({ active: true, progress: 0, message: prefix + 'Restarting with the software encoder…' });
+        blob = await exportVideo(settings, live, exportCancelRef.current, sink, true) as Blob | null;
+      }
 
       if (sink) {
         savePath = (await nativeBridge.exportStreamClose()) || savePath;
@@ -2129,6 +2305,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     clearAllTransitions,
     setTransitionDuration,
     videoExportState,
+    lastExportStats,
     startVideoExport,
     cancelVideoExport,
     nativeExport,

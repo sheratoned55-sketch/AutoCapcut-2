@@ -201,6 +201,8 @@ export interface CaptionStyleDef {
   letterbox?: boolean;
   italic?: boolean;
   rtl?: boolean;
+  /** keyword callouts: only the key word (or number + word) of each sentence pops up, not running subtitles */
+  callout?: boolean;
 }
 
 export interface CaptionSettings {
@@ -271,7 +273,7 @@ export interface MyTemplate {
   layers: MyTemplateLayer[];
 }
 
-export type GradePresetId = 'none' | 'teal-orange' | 'vintage-film' | 'dark-moody' | 'golden-hour' | 'bw-archive' | 'sepia-1900' | 'cold-archive' | 'faded-70s';
+export type GradePresetId = 'none' | 'teal-orange' | 'explorer' | 'vintage-film' | 'dark-moody' | 'golden-hour' | 'bw-archive' | 'sepia-1900' | 'cold-archive' | 'faded-70s';
 
 export interface GradeSettings {
   preset: GradePresetId;
@@ -329,8 +331,23 @@ export interface AutoAnimationSettings {
   pack?: string;
   /** transitions cycled when transition === 'auto' (set by a video template style) */
   transitionSet?: string[];
-  /** camera moves cycled image by image (10 per video style); empty = motionStyle only */
+  /** camera moves for the images (10 per video style), mixed without a visible pattern; empty = motionStyle only */
   motionSet?: MotionStyleId[];
+  /**
+   * When transitions happen. 'documentary': straight cuts, a soft dissolve where
+   * the narrator pauses between sentences, a dip to black at a new chapter or a
+   * long pause. 'every-cut': a transition on every image change.
+   * Empty = chosen from the style's transitions.
+   */
+  pacing?: 'documentary' | 'every-cut' | 'hard-cut';
+  /**
+   * Shot rhythm (seconds). A long image is shown as several shots of about
+   * this length — a hard cut to a new framing (wide / close on another part)
+   * with its own camera move. Timing of images never changes. 0/empty = off.
+   */
+  shotLength?: number;
+  /** transition used at a chapter / very long pause (default: dip to black) */
+  chapterTransition?: string;
 }
 
 export type MotionStyleId = 'documentary' | 'storytelling' | 'cinematic' | 'viral' | 'handheld' | 'slideshow' | 'news' | 'dreamy' | 'trailer' | 'explainer'
@@ -513,4 +530,8 @@ export interface AppSettings {
   uiLang?: 'en' | 'ur';
   /** templates the user combined and saved (Template tab → My templates) */
   myTemplates?: MyTemplate[];
+  /** H.264 encoder for export: auto (measured on this PC), hardware (graphics chip), software */
+  exportEncoder?: 'auto' | 'hardware' | 'software';
+  /** set when the hardware encoder dropped frames once; auto then uses software */
+  hwEncoderDropsFrames?: boolean;
 }
