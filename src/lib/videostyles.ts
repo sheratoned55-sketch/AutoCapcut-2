@@ -10,7 +10,9 @@ import { flavorForPack } from './sounddesign';
 import { applyDocStyle } from './docstyles';
 import { newTemplateInstance, templateDef } from './templates';
 import { extractKeywords } from './text';
-import { detectMoments, pickMoments, momentToInstance, Density } from './detect';
+import { detectMoments, pickMoments, momentToInstance, momentToPack, Density } from './detect';
+import { DOC_PACKS, packTemplateId } from './docpacks';
+import { GradePresetId } from '../types';
 
 export interface VideoStyle {
   id: string;
@@ -59,6 +61,10 @@ export interface VideoStyle {
   sfxEveryCut?: boolean;
   /** place templates on the script's important moments (numbers, places, key words…) */
   detect?: Density;
+  /** Documentary pack number: intro, chapters, moments and outro use that pack's own graphics */
+  pack?: number;
+  /** colour grade that overrides the look's grade */
+  grade?: GradePresetId;
 }
 
 export const VIDEO_STYLES: VideoStyle[] = [
@@ -256,6 +262,45 @@ for (const g of EXP_GENRES) for (const ev of EXP_VARIANTS) {
   });
 }
 
+// ─── Documentary 1 … 10: complete packs (v2.8) ────────────────────
+// Each pack has its own graphics (intro, chapters, names/places, numbers,
+// statements, dates, quotes, outro), its own way of animating text, its own
+// colours, grade, captions, camera moves, pacing and sounds.
+const PACK_TPL_LOOK: Record<number, string> = { 1: 'explorer', 2: 'natgeo', 3: 'modern', 4: 'crime', 5: 'archive', 6: 'streaming', 7: 'ocean', 8: 'minimal', 9: 'crime', 10: 'modern', 11: 'crime' };
+const PACK_INSERTS: Record<number, string[]> = {
+  1: ['ex-target', 'ex-handdrawn', 'ex-photo-card', 'ex-strip-reveal'],
+  2: ['ex-photo-card', 'ex-selection', 'ex-strip-reveal'],
+  3: ['ex-handdrawn', 'ex-selection', 'ex-loupe', 'ex-blueprint'],
+  4: ['ex-selection', 'doc-evidence-tag', 'doc-redacted', 'ex-loupe'],
+  5: ['ex-photo-card', 'doc-archive-stamp', 'ph-frame-gold'],
+  6: ['ex-photo-card', 'doc-letterbox-title'],
+  7: ['ex-selection', 'doc-chyron', 'ex-photo-card'],
+  8: ['ex-photo-card', 'ex-loupe'],
+  9: ['ex-strip-reveal', 'ex-radar', 'ex-handdrawn'],
+  10: ['ex-target', 'ex-radar', 'ex-blueprint', 'ex-selection'],
+  11: ['hd-desk-photo', 'hd-markup', 'hd-typed-caption', 'hd-clipping', 'hd-desk-collage'],
+};
+const PACK_CUTS: { key: string; name: string; desc: string; v: (p: typeof DOC_PACKS[number]) => Partial<VideoStyle> }[] = [
+  { key: '', name: '', desc: '', v: (p) => ({ shotLength: p.style.shotLength, detect: 'normal', chapters: 3 }) },
+  { key: 'fast', name: 'Fast Hook', desc: 'faster shots, more graphics, punch-ins — high retention', v: (p) => ({ shotLength: Math.max(1.8, Math.round(p.style.shotLength * 0.72 * 10) / 10), detect: 'rich', punchIn: true, chapters: 3, amount: p.style.amount + 0.01 }) },
+  { key: 'long', name: 'Long-form', desc: 'calmer shots and fewer graphics for 30 min – 2 h videos', v: (p) => ({ shotLength: p.style.shotLength + 1, detect: 'light', chapters: 5, amount: Math.max(0.05, p.style.amount - 0.01) }) },
+];
+for (const p of DOC_PACKS) for (const c of PACK_CUTS) {
+  const st = p.style;
+  VIDEO_STYLES.push({
+    id: `pack-${p.n}${c.key ? '--' + c.key : ''}`,
+    name: `Documentary ${p.n} · ${p.name}${c.name ? ' · ' + c.name : ''}`,
+    group: 'Documentary Packs',
+    desc: `${p.desc}${c.desc ? ' — ' + c.desc : ''}`,
+    motion: st.motion as MotionStyleId, amount: st.amount, transitions: st.transitions, transitionDuration: 0.5, punchIn: st.punchIn,
+    caption: st.caption, look: st.look, flavor: st.flavor, grade: st.grade as GradePresetId,
+    motionSet: st.moves as MotionStyleId[], tplLook: PACK_TPL_LOOK[p.n] || 'original', tplAnim: 'builtin',
+    pacing: st.pacing, sfxEveryCut: false, pack: p.n, outro: true,
+    inserts: c.key === 'long' ? PACK_INSERTS[p.n].slice(0, 2) : PACK_INSERTS[p.n],
+    ...c.v(p),
+  });
+}
+
 // ─── Every style: 10 camera moves + a template look/animation ────
 const SETS: Record<string, MotionStyleId[]> = {
   calm: ['documentary', 'slow-reveal', 'tilt-up', 'diagonal-drift', 'storytelling', 'parallax', 'tilt-down', 'cinematic', 'float-up', 'push-pull'],
@@ -316,7 +361,21 @@ export function buildAutoTemplates(v: VideoStyle, project: Project): TemplateIns
   })();
   const yearOf = (t: string) => (t.match(/\b(1[5-9]\d\d|20\d\d)\b/) || [])[0];
 
-  if (v.intro === 'title-card') add('title-card', 0, 4, { title, sub: firstLine });
+  const P = v.pack ? DOC_PACKS.find((x) => x.n === v.pack) : undefined;
+  if (P) {
+    // hook line: the part after "Picture this:" etc., up to 10 words, not ending on a small word
+    const first = ((project.transcript || []).slice(0, 40).map((x) => x.word.trim()).join(' ') || segs[0]?.text || project.name).split(/(?<=[.!?])\s/)[0].replace(/[.!?]+$/, '');
+    const colon = first.indexOf(':');
+    let hw = (colon > 0 && first.slice(0, colon).split(/\s+/).length <= 4 ? first.slice(colon + 1) : first).trim().split(/\s+/).slice(0, 10);
+    while (hw.length > 3 && /^(the|a|an|of|in|on|at|to|and|or|with|for|from|by|exact|very)$/i.test(hw[hw.length - 1])) hw = hw.slice(0, -1);
+    const hook = hw.join(' ');
+    const kws = extractKeywords(hook, 3);
+    const accent = kws.find((w) => /^\p{Lu}/u.test(w)) || kws[0] || '';
+    add(packTemplateId(P, 'intro'), 0, 3.5, { title: hook, highlight: accent, sub: project.name });
+    // the outro is reserved before anything else is placed
+    if (v.outro) add(packTemplateId(P, 'outro'), Math.max(0, total - 5.5), 5.5, {});
+  }
+  if (!P && v.intro === 'title-card') add('title-card', 0, 4, { title, sub: firstLine });
   if (v.intro === 'cinematic-intro') add('cinematic-intro', 0, 4.5, { title: title.split('').join(' ').slice(0, 40), sub: 'A STORY IN ' + Math.max(1, v.chapters || 1) + ' PARTS' });
   if (v.intro === 'hook') add('title-card', 0, 2.8, { title: firstLine.toUpperCase(), sub: '' });
   if (v.intro === 'photo-stack') add('photo-stack', 0, 4.5, { caption: project.name });
@@ -326,11 +385,16 @@ export function buildAutoTemplates(v: VideoStyle, project: Project): TemplateIns
   const at = (frac: number) => segs[Math.min(segs.length - 1, Math.max(1, Math.floor(segs.length * frac)))];
 
   if (v.chapters && segs.length > 3) {
-    const n = Math.min(v.chapters, Math.floor(segs.length / 2));
+    // packs: about one chapter per 2 minutes, at most the style's number
+    const n = Math.min(v.chapters, Math.floor(segs.length / 2), P ? Math.floor(total / 120) : Infinity);
     for (let k = 1; k <= n; k++) {
       const s = segs[Math.min(segs.length - 1, Math.round((k * segs.length) / (n + 1)))];
       const kw = extractKeywords(s.text, 2).map((w) => w[0].toUpperCase() + w.slice(1)).join(' & ') || `Part ${k + 1}`;
-      add('chapter-card', s.startTime, 3, { num: `CHAPTER ${k + 1}`, title: kw });
+      if (P) {
+        const head = s.text.replace(/^(and|but|so|then|now|years later|later|meanwhile)[, ]+/i, '').split(/[,.;:!?]/)[0].split(/\s+/).slice(0, 5).join(' ');
+        add(packTemplateId(P, 'chapter'), s.startTime, 3, { num: `Chapter ${k + 1}`, title: head || kw });
+      }
+      else add('chapter-card', s.startTime, 3, { num: `CHAPTER ${k + 1}`, title: kw });
     }
   }
   if (v.labels) {
@@ -408,7 +472,7 @@ export function buildAutoTemplates(v: VideoStyle, project: Project): TemplateIns
       add(tid, sg.startTime + 0.3, Math.min(templateDefaultDur(tid), Math.max(2.5, sg.endTime - sg.startTime - 0.3)), fillTexts(tid, sg.text, project.name));
     });
   }
-  if (v.outro) add('outro-card', Math.max(0, total - 5.5), 5.5, { title: 'Thanks for watching', cta: 'SUBSCRIBE FOR MORE', next: 'Next: another untold story' });
+  if (v.outro && !P) add('outro-card', Math.max(0, total - 5.5), 5.5, { title: 'Thanks for watching', cta: 'SUBSCRIBE FOR MORE', next: 'Next: another untold story' });
   if (v.detect) {
     // the script's own important moments (numbers, places, people, key words…), in the style's graphics
     try {
@@ -416,7 +480,7 @@ export function buildAutoTemplates(v: VideoStyle, project: Project): TemplateIns
       const p2 = { ...project, templateInstances: existing };
       const explorer = v.tplLook === 'explorer';
       for (const m of pickMoments(p2, detectMoments(p2), v.detect)) {
-        const inst = momentToInstance(m, explorer);
+        const inst = (P && momentToPack(m, P.n)) || momentToInstance(m, explorer);
         if (inst.start + inst.duration > total || !free(inst.start, inst.start + inst.duration)) continue;
         inst.auto = true;
         out.push(inst); taken.push([inst.start, inst.start + inst.duration]);
@@ -437,6 +501,7 @@ export function applyVideoStyle(project: Project, id: string, opts: { templates:
     transition: v.transitions.length ? 'auto' : 'none', transitionSet: v.transitions, transitionDuration: v.transitionDuration, pack: v.id,
     motionSet: v.motionSet, pacing: v.pacing, shotLength: v.shotLength,
   };
+  if (v.grade && opts.look && up.grade) up.grade = { ...up.grade, preset: v.grade };
   // the style's template look, unless the user picked their own
   if (!project.templateLook?.locked) up.templateLook = { look: v.tplLook, anim: v.tplAnim };
   if (opts.captions) up.captions = { ...(project.captions || { enabled: true }), enabled: project.captions?.enabled ?? true, styleId: v.caption, overrides: undefined };
@@ -464,6 +529,17 @@ function fillTexts(id: string, sentence: string, projectName: string): Record<st
   const phrase = kw.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') || projectName;
   const short = sentence.length > 90 ? sentence.slice(0, 87).trim() + '…' : sentence;
   const out: Record<string, string> = {};
+  if (id.startsWith('hd-')) {
+    // History Desk: short hand-written / typed texts from the sentence
+    const words = sentence.replace(/[.!?]+$/, '').split(/\s+/);
+    const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
+    if (id === 'hd-desk-photo') out.caption = [proper, year].filter(Boolean).join(', ') || (kw[0] ? cap(kw[0]) : '');
+    if (id === 'hd-markup') out.label = proper || kw.slice(0, 2).join(' ') || 'Look here';
+    if (id === 'hd-typed-caption') out.text = year ? `${year} — ${proper || kw.slice(0, 2).join(' ')}` : words.slice(0, 8).join(' ');
+    if (id === 'hd-clipping') { out.headline = words.slice(0, 7).join(' '); const st = (sentence.match(/\b(failed|dead|killed|lost|secret|classified|missing|guilty|banned|denied)\b/i) || [''])[0]; out.stamp = st ? cap(st.toLowerCase()) : ''; }
+    if (id === 'hd-desk-collage') { kw.slice(0, 3).forEach((w, i) => { out['c' + (i + 1)] = cap(w); }); out.note = year || ''; }
+    return out;
+  }
   if (id.startsWith('ex-')) {
     // Explorer graphics: only a real name from the sentence, otherwise the template's own clean wording
     if (proper) for (const k of ['label', 'place', 'title']) if (d.fields.some((x) => x.key === k) && id !== 'ex-danger' && id !== 'ex-heartbeat') out[k] = proper;
@@ -471,6 +547,10 @@ function fillTexts(id: string, sentence: string, projectName: string): Record<st
     if (id === 'ex-ping') out.coords = '';
     if (id === 'ex-target' || id === 'ex-radar') out.sub = year || '';
     if (id === 'ex-loupe') out.label = proper ? `${proper} — up close` : 'Look closer';
+    if (id === 'ex-handdrawn') out.label = (kw[0] || 'look here').toLowerCase();
+    if (id === 'ex-selection') out.label = proper || kw[0] || 'Here';
+    if (id === 'ex-photo-card') out.caption = [proper, year].filter(Boolean).join(' · ');
+    if (id === 'ex-strip-reveal') { out.title = proper || kw.slice(0, 2).join(' ') || projectName; out.highlight = proper || kw[0] || ''; }
     return out;
   }
   for (const fd of d.fields) {

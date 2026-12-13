@@ -44,6 +44,7 @@ export const CAPTION_STYLES: CaptionStyleDef[] = [
   S('classic-yellow', 'Classic Yellow', { weight: 700, size: 0.054, color: '#ffe14d', highlight: '#ffe14d', maxWords: 8, strokeWidth: 0.07, anim: 'none' }),
   S('callout', 'Keyword Callouts (documentary)', { font: '"Segoe UI Black", "Arial Black", "Segoe UI", sans-serif', weight: 900, size: 0.07, uppercase: true, position: 'center', maxWords: 6, keywordColor: '#ff8a2a', highlight: '#ff8a2a', anim: 'pop', strokeWidth: 0, shadow: true, callout: true }),
   S('callout-low', 'Keyword Callouts · lower', { font: '"Segoe UI Black", "Arial Black", "Segoe UI", sans-serif', weight: 900, size: 0.058, uppercase: true, position: 'bottom', maxWords: 6, keywordColor: '#ffc23d', highlight: '#ffc23d', anim: 'pop', strokeWidth: 0, shadow: true, callout: true }),
+  S('callout-red', 'Keyword Callouts · red', { font: '"Segoe UI Black", "Arial Black", "Segoe UI", sans-serif', weight: 900, size: 0.064, uppercase: true, position: 'center', maxWords: 6, keywordColor: '#d32f2f', highlight: '#d32f2f', anim: 'pop', strokeWidth: 0, shadow: true, callout: true }),
   S('urdu-mix', 'Roman Urdu / Urdu Mix', { font: NASTALIQ, weight: 700, size: 0.06, maxWords: 6, rtl: true, anim: 'fade', bg: 'box', bgColor: 'rgba(0,0,0,0.5)', strokeWidth: 0 }),
 ];
 

@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.8.0
+
+**Documentary 1 – 11: complete documentary packs, each with its own animation**
+Built from frame-by-frame analyses of nine reference documentaries (big wildlife / expedition channels and a history video essay). Style tab → *Documentary Packs*; each pack also comes in **Fast Hook** and **Long-form** (30 min – 2 h) cuts — 33 styles.
+- Every pack has its own 8 graphics — Intro Title, Chapter Card, Name / Place, Big Number, Statement, Date, Quote, Outro + comment card — and its **own way of moving**:
+  1. **Explorer** — heavy white caps, one orange word, titles snap in (95 → 100 %) on black.
+  2. **Expedition** — navy panels, bracket corners, words rise one by one, numbers roll like an odometer.
+  3. **Chalkboard Science** — charcoal board, lines rise out of a mask, hand-drawn underlines.
+  4. **Case Files** — typewriter text with a cursor, red CONFIDENTIAL stamp.
+  5. **Archive Film** — sepia serif that burns in with a soft film glow, double rules.
+  6. **Prestige Streaming** — wide-spaced Didot that pulls into focus, red underline.
+  7. **Newsroom** — a colour block wipes across and leaves the text behind.
+  8. **Nature Calm** — thin type appearing letter by letter, slow dissolves.
+  9. **Dark Mystery** — RGB-split glitch entrances, red boxes.
+  10. **Future HUD** — a cyan scan line reveals the text, grid, REC corner marks.
+  11. **History Desk** — photos and clippings on a dark felt desk, typewriter captions, red editor's marker circles and underlines.
+- Packs place their graphics on the script automatically: a hook title from the first sentence (name in the accent colour), chapters by length (about one per 2 minutes), numbers / dates / places / people / quotes / key statements where they are said, and the outro reserved at the end. Each pack sets its own grade, captions, camera moves, pacing, shot rhythm and sound flavour.
+- **21 new standalone graphics** (277 templates in total):
+  - Explorer group: Strip Reveal, Triple Split, Hand-drawn Circle, Selection Box, Floating Photo Card, Rounded Compare, Dimension Line, Elevation Profile, Altitude Ladder, Globe Hotspot, Era Counter, Progress Card.
+  - History Desk group: Photo on the Desk, Desk Collage + Note, Newspaper Clipping (red marker box + stamp), Old Map Route, Red Marker Circle, Typed Caption Box, Glitch Turn Statement, Self-ticking Checklist, Sticky Note.
+- New look **History Desk** (cold slate grade, heavy grain, dust, vignette) and caption style **Keyword Callouts · red**.
+- Fixes:
+  - "1500 kilometres" is no longer mistaken for a year.
+  - SRT export always contains the full subtitles, also when the screen shows keyword callouts.
+
 ## 2.7.0
 
 **Explorer Documentary — the editing style of today's big YouTube documentary channels**

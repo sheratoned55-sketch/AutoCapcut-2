@@ -15,6 +15,8 @@ export interface ComposeResult {
   transitions: Record<string, ClipTransition>;
   hooks: Pick<TimelineRenderCtx, 'motion' | 'punch' | 'filterFor'>;
   captionLines: CapLine[];
+  /** full subtitle lines (for SRT), also when the on-screen style shows keyword callouts */
+  srtLines: CapLine[];
   captionStyle: CaptionStyleDef;
   punchTimes: number[];
   sfx: SfxEvent[];
@@ -140,6 +142,7 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
     : null;
   const captionLines = (callouts || built)
     .filter((l) => !hidden.some((h) => Math.abs(h - l.start) < 0.02));
+  const srtLines = callouts ? built : captionLines;
   const total = Math.max(project.audioDuration || 0, clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0));
   const remap = new TimeRemap(total, project.silence?.enabled ? project.silence.cuts : []);
 
@@ -251,7 +254,7 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
   return {
     transitions: effTrans,
     hooks,
-    captionLines,
+    captionLines, srtLines,
     captionStyle,
     punchTimes,
     sfx,

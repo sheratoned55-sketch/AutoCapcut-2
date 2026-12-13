@@ -49,6 +49,9 @@ const PLACE_PREP = /\b(in|at|from|near|across|outside|inside|off the coast of|ac
 const MONEY = /(?:[$£€₹]\s?\d[\d,.]*(?:\s?(?:million|billion|trillion|thousand|k|m|bn))?|\d[\d,.]*\s?(?:million|billion|trillion|thousand)?\s?(?:dollars|pounds|euros|rupees|rs\.?|usd))/i;
 const NUMBER = /\b(\d[\d,.]*)\s?(%|percent|per cent|million|billion|thousand|people|men|women|children|soldiers|passengers|victims|years|miles|kilometers|kilometres|km|feet|meters|metres|tons|tonnes|times|hours|days|ships|planes|cars|bodies|deaths|survivors|crew|members)\b/i;
 const YEAR = /\b(1[0-9]\d\d|20\d\d)\b/;
+/** "1500 kilometres", "1200 people": a number with a unit is a quantity, not a year. */
+const UNIT_AFTER = /^\s*(km|kilomet\w*|miles?|met(?:er|re)s?\b|feet|ft\b|people|men|women|soldiers|species|animals|percent|%|tons?|tonnes?|kg|kilos?|pounds|degrees|°|days|hours|minutes|times|square|acres|lbs?)/i;
+const isQuantity = (t: string, m: RegExpMatchArray) => UNIT_AFTER.test(t.slice((m.index ?? 0) + m[0].length));
 const DATE = new RegExp(`\\b(?:(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:${MONTHS})\\.?(?:,?\\s+\\d{4})?)\\b`, 'i');
 const QUOTE = /[“"]([^”"]{12,160})[”"]/;
 
@@ -156,7 +159,8 @@ export function detectMoments(project: Project, opts: { kinds?: MomentKind[]; de
     const q = t.match(QUOTE);
     if (q) push('quote', s, q[1], { quote: q[1].trim().replace(/[,;:]+$/, ''), who: '' }, 3, s.start, Math.max(4.5, Math.min(8, q[1].split(/\s+/).length * 0.42)));
     if (/\?\s*["”']?$/.test(t) && t.split(/\s+/).length >= 4) push('question', s, t, { question: short(t, 90) }, 2.4, wordTime(project, s.start, s.end, t), 3.8);
-    const dm = t.match(DATE) || t.match(YEAR);
+    const ym = t.match(YEAR);
+    const dm = t.match(DATE) || (ym && !isQuantity(t, ym) ? ym : null);
     if (dm) {
       const at = wordTime(project, s.start, s.end, dm[0]);
       const rest = short(t.replace(dm[0], '').replace(/^[,\s]*(in|on|by|during|of)\s+/i, '').replace(/\s+(in|on|by)\s*[,.]?$/i, '').replace(/[.?!]+$/, '').trim(), 46);
@@ -172,7 +176,7 @@ export function detectMoments(project: Project, opts: { kinds?: MomentKind[]; de
       push('money', s, raw, { value: num, prefix: cur, suffix, label: short(tidy(t.replace(raw, '…').replace(/[.?!]+$/, '')), 48) }, 3, wordTime(project, s.start, s.end, raw), 4.5);
     } else {
       const nm = t.match(NUMBER);
-      if (nm && !YEAR.test(nm[1])) {
+      if (nm && (!YEAR.test(nm[1]) || isQuantity(t, t.match(YEAR)!))) {
         const unit = nm[2].toLowerCase();
         const pct = unit === '%' || unit.startsWith('per');
         push('number', s, nm[0], { value: nm[1].replace(/[.,]$/, ''), prefix: '', suffix: pct ? '%' : /million|billion|thousand/.test(unit) ? ' ' + unit : '', label: pct ? short(tidy(t.replace(nm[0], '').replace(/[.?!]+$/, '')), 48) : unit }, 2.6, wordTime(project, s.start, s.end, nm[1]), 4.5);
@@ -244,6 +248,30 @@ function explorerVersion(m: Moment): { id: string; texts: Record<string, string>
   if (m.templateId === 'doc-keyword') { const word = tx.word || m.value; return { id: 'ex-keyword', texts: { text: [word, tx.sub].filter(Boolean).join(' '), highlight: word } }; }
   if (m.templateId === 'doc-location') return { id: 'ex-ping', texts: { place: tx.place || m.value, coords: tx.detail || '' } };
   return null;
+}
+
+/** The same moment in a Documentary pack's own graphics (pk<n>-<kind>). */
+export function momentToPack(m: Moment, packN: number): TemplateInstance | null {
+  const tx = m.texts;
+  const short = (x: string, n: number) => x.split(/\s+/).slice(0, n).join(' ').replace(/[,;:]$/, '');
+  let kind: string, texts: Record<string, string>;
+  switch (m.kind) {
+    case 'date': kind = 'date'; texts = { date: tx.date || m.value, caption: tx.caption || short(m.sentence, 7) }; break;
+    case 'money': case 'number': kind = 'stat'; texts = { value: tx.value ?? m.value, prefix: tx.prefix ?? '', suffix: tx.suffix ?? '', label: shortStatLabel(m, tx) }; break;
+    case 'place': kind = 'label'; texts = { name: tx.place || m.value, sub: tx.detail || '' }; break;
+    case 'person': kind = 'label'; texts = { name: tx.name || m.value, sub: tx.role || '' }; break;
+    case 'quote': kind = 'quote'; texts = { quote: tx.quote || m.value, who: tx.who || '' }; break;
+    case 'chapter': kind = 'chapter'; texts = { num: tx.num || 'Chapter', title: tx.title || short(m.sentence, 5) }; break;
+    case 'question': kind = 'statement'; texts = { text: short(tx.question || m.sentence, 9), highlight: '' }; break;
+    default: { const word = tx.word || m.value; kind = 'statement'; texts = { text: [word, tx.sub].filter(Boolean).join(' '), highlight: word }; }
+  }
+  const id = `pk${packN}-${kind}`;
+  if (!templateDef(id)) return null;
+  const inst = newTemplateInstance(id, m.start);
+  inst.duration = Math.min(m.duration, templateDef(id)!.defaultDuration + 0.5);
+  inst.texts = { ...inst.texts, ...texts };
+  inst.detected = m.kind;
+  return inst;
 }
 
 export function momentToInstance(m: Moment, explorer = false): TemplateInstance {

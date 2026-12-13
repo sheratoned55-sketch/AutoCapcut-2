@@ -6,6 +6,8 @@ import { TEMPLATES2 } from './templates2';
 import { TEMPLATES3 } from './templates3';
 import { TEMPLATES4 } from './templates4';
 import { TEMPLATES5 } from './templates5';
+import { PACK_TEMPLATES } from './docpacks';
+import { TEMPLATES6 } from './templates6';
 import { TemplateLook, TemplateStyleChoice, templateLook, animFrame } from './templatestyle';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -847,7 +849,7 @@ const T: TemplateDef[] = [
   },
 ];
 
-T.push(...TEMPLATES2, ...TEMPLATES3, ...TEMPLATES4, ...TEMPLATES5);
+T.push(...TEMPLATES2, ...TEMPLATES3, ...TEMPLATES4, ...TEMPLATES5, ...TEMPLATES6, ...PACK_TEMPLATES);
 const BY_ID = new Map(T.map((d) => [d.id, d]));
 export const TEMPLATES = T;
 export const templateDef = (id: string) => BY_ID.get(id);
