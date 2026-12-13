@@ -137,6 +137,10 @@ function templateBeats(inst: TemplateInstance, f: SoundFlavor): [number, string]
     case 'ti-neon': return [[0.3, 'glitch']];
     case 'ti-zoom': return [[0, 'swoosh-up'], [0.65, big]];
     default: {
+      const pk = /^pk(\d+)-(\w+)$/.exec(inst.templateId);
+      if (pk) return packBeats(+pk[1], pk[2], inst);
+      const own = EX_HD_BEATS[inst.templateId];
+      if (own) return own(inst);
       // family defaults for the parametric templates
       switch (templateDef(inst.templateId)?.group) {
         case 'Lower Thirds': return [[0, 'swoosh-fast']];
@@ -152,6 +156,70 @@ function templateBeats(inst: TemplateInstance, f: SoundFlavor): [number, string]
     }
   }
 }
+
+/**
+ * Documentary packs: each pack's graphics sound like the way they move —
+ * a slam for a snap, typing for a typewriter, a projector for film burn,
+ * glitches, blips for the HUD scan…
+ */
+const PACK_SOUND: Record<number, { full: string; small: string; intro: string; extra?: string }> = {
+  1: { intro: 'cinematic-hit', full: 'slam', small: 'whoosh-soft' },
+  2: { intro: 'whoosh-heavy', full: 'swoosh-fast', small: 'whoosh-soft', extra: 'clock-tick' },
+  3: { intro: 'transition-hit', full: 'swoosh-fast', small: 'marker' },
+  4: { intro: 'keyboard', full: 'keyboard', small: 'typewriter', extra: 'thud' },
+  5: { intro: 'film-projector', full: 'swell', small: 'paper' },
+  6: { intro: 'reverse-cymbal', full: 'swell', small: 'whoosh-soft' },
+  7: { intro: 'swipe', full: 'swipe', small: 'swipe' },
+  8: { intro: 'chime', full: 'whoosh-soft', small: 'whoosh-soft' },
+  9: { intro: 'radio-static', full: 'glitch', small: 'glitch' },
+  10: { intro: 'beep', full: 'blip', small: 'blip', extra: 'beep' },
+  11: { intro: 'keyboard', full: 'typewriter', small: 'typewriter', extra: 'marker' },
+};
+function packBeats(n: number, kind: string, inst: TemplateInstance): [number, string][] {
+  const S = PACK_SOUND[n] || PACK_SOUND[1];
+  switch (kind) {
+    case 'intro': return [[0, S.intro], ...(n === 1 ? [[0.15, 'sub-drop'] as [number, string]] : []), ...(n === 4 || n === 11 ? [[1.1, 'keyboard'] as [number, string]] : [])];
+    case 'chapter': return [[0, n === 5 ? 'film-projector' : n === 9 ? 'radio-static' : S.full], [0.25, n === 4 || n === 11 ? 'typewriter' : 'whoosh-soft']];
+    case 'statement': return [[0, S.full], ...(S.extra === 'thud' ? [[0.3, 'thud'] as [number, string]] : [])];
+    case 'stat': return [[0, n === 2 || n === 10 ? 'clock-tick' : 'swoosh-up'], [1.2, n === 4 || n === 9 ? 'thud' : 'ding']];
+    case 'date': return [[0, S.small], [0.5, n === 11 || n === 4 ? 'typewriter' : 'whoosh-soft']];
+    case 'quote': return [[0.1, n === 4 || n === 11 ? 'keyboard' : 'swell']];
+    case 'outro': return [[0, 'reverse-cymbal'], [0.5, 'paper-slide']];
+    default: return [[0, S.small], ...(n === 11 ? [[0.1, 'marker'] as [number, string]] : [])];
+  }
+}
+const EX_HD_BEATS: Record<string, (inst: TemplateInstance) => [number, string][]> = {
+  'ex-keyword': () => [[0, 'slam']],
+  'ex-stat': () => [[0, 'swoosh-up'], [1.2, 'thud']],
+  'ex-target': () => [[0, 'blip'], [0.55, 'beep']],
+  'ex-radar': () => [[0, 'blip'], [0.55, 'blip'], [1.1, 'blip']],
+  'ex-loupe': () => [[0, 'swoosh-up']],
+  'ex-danger': () => [[0, 'riser-short']],
+  'ex-heartbeat': () => [[0.2, 'heartbeat']],
+  'ex-blueprint': () => [[0, 'beep'], [0.3, 'blip']],
+  'ex-ping': () => [[0.35, 'pop'], [0.5, 'blip']],
+  'ex-strip-reveal': () => [[0, 'whoosh'], [0.25, 'whoosh-soft'], [0.7, 'cinematic-hit']],
+  'ex-triple-split': () => [[0.35, 'drum'], [0.6, 'drum'], [0.85, 'drum']],
+  'ex-handdrawn': () => [[0, 'marker']],
+  'ex-selection': () => [[0, 'click'], [0.5, 'blip']],
+  'ex-photo-card': () => [[0, 'paper-slide']],
+  'ex-compare': () => [[0, 'whoosh'], [0.5, 'slam']],
+  'ex-dimension': () => [[0, 'swoosh-fast']],
+  'ex-elevation': () => [[0, 'riser']],
+  'ex-altitude': () => [[0, 'clock-tick']],
+  'ex-globe': () => [[0, 'zoom-whoosh'], [1.2, 'blip']],
+  'ex-era': () => [[0, 'clock-tick']],
+  'ex-progress': () => [[0, 'swoosh-up'], [1.4, 'ding']],
+  'hd-desk-photo': () => [[0, 'paper-slide']],
+  'hd-desk-collage': () => [[0, 'paper-slide'], [0.25, 'paper-slide'], [0.5, 'paper-slide'], [0.9, 'paper']],
+  'hd-clipping': () => [[0, 'paper'], [0.6, 'marker'], [1.2, 'thud']],
+  'hd-map-route': () => [[0.2, 'marker'], [0.6, 'page-turn'], [1.8, 'marker']],
+  'hd-markup': () => [[0, 'marker'], [0.7, 'typewriter']],
+  'hd-typed-caption': () => [[0.1, 'keyboard']],
+  'hd-glitch-statement': (inst) => { const at = Math.max(0.9, parseFloat(inst.texts?.at || '1.1') || 1.1); return [[0, 'thud'], [at, 'glitch'], [at + 0.02, 'sub-drop']]; },
+  'hd-checklist': () => [[0.65, 'marker'], [1.1, 'marker'], [1.55, 'marker'], [2.0, 'marker']],
+  'hd-sticky': () => [[0, 'paper']],
+};
 
 /** Sounds for the photo templates (cards landing, flashes, typing…). */
 function photoBeats(id: string, f: SoundFlavor): [number, string][] {

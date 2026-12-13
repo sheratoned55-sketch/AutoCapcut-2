@@ -90,7 +90,7 @@ export function effectiveTransitions(project: Project): Record<string, ClipTrans
       const newSentence = c.segmentIndex !== prev.segmentIndex;
       const pause = pauseAt(words, c.start);
       const chapter = chapters.some((t) => Math.abs(t - c.start) < 1.2);
-      if (newSentence && (chapter || (pause !== null && pause >= 1.6))) { id = 'fade-black'; dur = 0.6; }
+      if (newSentence && (chapter || (pause !== null && pause >= 1.6))) { id = aa.chapterTransition || 'fade-black'; dur = 0.6; }
       else if (newSentence && pause !== null && pause >= 1.0 && h01(project.id || 'p', 'hc', i) < 0.3) { id = 'dissolve'; dur = 0.4; }
       else id = null;
     } else if (pacing === 'documentary') {
@@ -98,7 +98,7 @@ export function effectiveTransitions(project: Project): Record<string, ClipTrans
       const newSentence = c.segmentIndex !== prev.segmentIndex;
       const pause = pauseAt(words, c.start);
       const chapter = chapters.some((t) => Math.abs(t - c.start) < 1.2);
-      if (newSentence && (chapter || (pause !== null && pause >= 1.2))) { id = 'fade-black'; dur = Math.max(dur || 0, 0.7); }
+      if (newSentence && (chapter || (pause !== null && pause >= 1.2))) { id = aa.chapterTransition || 'fade-black'; dur = Math.max(dur || 0, 0.7); }
       else if (newSentence && (pause === null || pause >= 0.35)) {
         // mostly a plain dissolve; the style's own flavour (film burn, light leak…) now and then
         const flavour = soft.filter((t) => t !== 'dissolve');

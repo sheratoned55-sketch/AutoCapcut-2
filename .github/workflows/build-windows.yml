@@ -158,8 +158,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.8.0 (latest)
+          name: AutoCapcut for Windows v2.8.1 (latest)
           body: |
+            **v2.8.1 — every Documentary pack now has its own sound design (typing, stamps, projector, glitches, HUD blips, cinematic hits…) and its own chapter transition (film burn, light leak, glitch, zoom-through, wipe…); the Style tab previews each pack's animation.**
+
             **v2.8.0 — Documentary 1 to 11: complete documentary packs, each with its own animation.** Explorer, Expedition, Chalkboard Science, Case Files, Archive Film, Prestige Streaming, Newsroom, Nature Calm, Dark Mystery, Future HUD and History Desk — each with its own intro, chapter cards, name/place supers, big numbers, statements, dates, quotes and outro, its own text animation (snap, word rise, mask, typewriter, film burn, focus pull, colour block, letter by letter, glitch, scan line), grade, captions and pacing, placed on your script automatically. Plus 21 new graphics: strip reveal, triple split, hand-drawn circles, selection boxes, floating photo cards, compare cards, dimension lines, elevation profile, altitude ladder, globe hotspot, era counter, progress card, photos on a desk, newspaper clippings with red markup, old map routes, typed captions, glitch statements, checklists and sticky notes.
 
             **v2.7.0 — Explorer Documentary: the editing style of today's big YouTube documentary channels.** 40 new styles (wildlife, jungle expeditions, prehistoric beasts, extreme places, predators, oceans, polar & desert, evolution, insects, caves — each in Explorer / Fast Hook / Long-form / Shorts cuts): hard cuts on the narration, a new shot every ~3 s (long images are re-framed, timing never changes), orange keyword callouts instead of running subtitles, 9 new graphics (Target Lock, Radar Pulse, Detail Loupe, Orange Stat, Danger Meter, Heartbeat Line, Blueprint Grid, Map Ping, Keyword Slam) placed on the script's own numbers, places and key words, and a teal-amber grade with vignette and grain.
@@ -215,9 +217,9 @@ jobs:
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.8.0`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.8.1`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.8.0.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.8.0.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.8.1.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.8.1.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false

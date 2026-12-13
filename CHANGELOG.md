@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.8.1
+
+**Packs sound and cut like themselves**
+- Every Documentary pack has its own sound design for its graphics, made in the app:
+  - Explorer: cinematic hit + sub drop on the intro, a slam on statements.
+  - Case Files and History Desk: typing and typewriter keys, a thud when the stamp lands, a marker scribble for the red circles.
+  - Archive Film: the projector.
+  - Dark Mystery: radio static and glitches.
+  - Future HUD: blips and data beeps.
+  - Expedition: a clock tick while the number rolls.
+  - Newsroom: swipes.
+  - Nature Calm: soft whooshes and a chime.
+  - The 21 new graphics have their own sounds too: paper slides for desk photos, marker for red circles, heartbeat, radar blips, drum hits on the triple split…
+- Every pack has its own chapter transition instead of always a dip to black: film burn (Case Files, Archive), light leak (Nature Calm, History Desk), RGB-split glitch (Dark Mystery), zoom-through (Future HUD), wipe (Newsroom), flash cut (Chalkboard).
+- Style tab: hovering a Documentary pack plays its own intro title and big number, so you can see each pack's animation before applying it.
+
 ## 2.8.0
 
 **Documentary 1 – 11: complete documentary packs, each with its own animation**

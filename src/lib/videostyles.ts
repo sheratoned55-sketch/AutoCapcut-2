@@ -65,6 +65,8 @@ export interface VideoStyle {
   pack?: number;
   /** colour grade that overrides the look's grade */
   grade?: GradePresetId;
+  /** transition at chapters / long pauses */
+  chapterTransition?: string;
 }
 
 export const VIDEO_STYLES: VideoStyle[] = [
@@ -266,6 +268,7 @@ for (const g of EXP_GENRES) for (const ev of EXP_VARIANTS) {
 // Each pack has its own graphics (intro, chapters, names/places, numbers,
 // statements, dates, quotes, outro), its own way of animating text, its own
 // colours, grade, captions, camera moves, pacing and sounds.
+const PACK_CHAPTER_TR: Record<number, string> = { 1: 'fade-black', 2: 'fade-black', 3: 'flash-black', 4: 'film-burn', 5: 'film-burn', 6: 'fade-black', 7: 'wipe-left', 8: 'light-leak', 9: 'rgb-split', 10: 'zoom-through', 11: 'light-leak' };
 const PACK_TPL_LOOK: Record<number, string> = { 1: 'explorer', 2: 'natgeo', 3: 'modern', 4: 'crime', 5: 'archive', 6: 'streaming', 7: 'ocean', 8: 'minimal', 9: 'crime', 10: 'modern', 11: 'crime' };
 const PACK_INSERTS: Record<number, string[]> = {
   1: ['ex-target', 'ex-handdrawn', 'ex-photo-card', 'ex-strip-reveal'],
@@ -295,7 +298,7 @@ for (const p of DOC_PACKS) for (const c of PACK_CUTS) {
     motion: st.motion as MotionStyleId, amount: st.amount, transitions: st.transitions, transitionDuration: 0.5, punchIn: st.punchIn,
     caption: st.caption, look: st.look, flavor: st.flavor, grade: st.grade as GradePresetId,
     motionSet: st.moves as MotionStyleId[], tplLook: PACK_TPL_LOOK[p.n] || 'original', tplAnim: 'builtin',
-    pacing: st.pacing, sfxEveryCut: false, pack: p.n, outro: true,
+    pacing: st.pacing, sfxEveryCut: false, pack: p.n, outro: true, chapterTransition: PACK_CHAPTER_TR[p.n],
     inserts: c.key === 'long' ? PACK_INSERTS[p.n].slice(0, 2) : PACK_INSERTS[p.n],
     ...c.v(p),
   });
@@ -499,7 +502,7 @@ export function applyVideoStyle(project: Project, id: string, opts: { templates:
   up.autoAnimation = {
     ...baseAnim, enabled: true, kenBurns: true, motionStyle: v.motion, kenBurnsAmount: v.amount, punchIn: v.punchIn,
     transition: v.transitions.length ? 'auto' : 'none', transitionSet: v.transitions, transitionDuration: v.transitionDuration, pack: v.id,
-    motionSet: v.motionSet, pacing: v.pacing, shotLength: v.shotLength,
+    motionSet: v.motionSet, pacing: v.pacing, shotLength: v.shotLength, chapterTransition: v.chapterTransition,
   };
   if (v.grade && opts.look && up.grade) up.grade = { ...up.grade, preset: v.grade };
   // the style's template look, unless the user picked their own

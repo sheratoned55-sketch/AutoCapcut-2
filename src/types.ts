@@ -346,6 +346,8 @@ export interface AutoAnimationSettings {
    * with its own camera move. Timing of images never changes. 0/empty = off.
    */
   shotLength?: number;
+  /** transition used at a chapter / very long pause (default: dip to black) */
+  chapterTransition?: string;
 }
 
 export type MotionStyleId = 'documentary' | 'storytelling' | 'cinematic' | 'viral' | 'handheld' | 'slideshow' | 'news' | 'dreamy' | 'trailer' | 'explainer'

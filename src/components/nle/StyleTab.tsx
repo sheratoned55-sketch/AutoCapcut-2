@@ -11,7 +11,7 @@ import { templateLook, templateAnimName } from '../../lib/templatestyle';
 import { Save, Trash2 } from 'lucide-react';
 import { transitionLayers, maskPath } from '../../lib/transitions';
 import { drawFrame } from '../../lib/render';
-import { templateDef } from '../../lib/templates';
+import { templateDef, drawTemplate, newTemplateInstance } from '../../lib/templates';
 import { useImageUrls } from '../EditorScreen';
 import { samplePhoto } from './TemplateTab';
 import { usePlayheadTime } from './playhead';
@@ -74,6 +74,13 @@ function StyleTile({ d, active, onApply, src }: { d: DocStyle; active: boolean; 
 function PackTile({ v, active, onApply, src }: { v: VideoStyle; active: boolean; onApply: () => void; src: { img: CanvasImageSource; w: number; h: number } }) {
   const W = 208, H = 117, SHOT = 1.8, TR = Math.min(0.6, v.transitionDuration);
   const b = samplePhoto('b', 320, 180);
+  // documentary packs: show the pack's own intro title and big number animating
+  const packInst = useMemo(() => {
+    if (!v.pack) return null;
+    const a = newTemplateInstance(`pk${v.pack}-intro`, 0);
+    a.texts = { ...a.texts, title: 'The last expedition', highlight: 'last', sub: '' };
+    return [a, newTemplateInstance(`pk${v.pack}-stat`, 0)];
+  }, [v.pack]);
   return (
     <button data-qa="video-style" onClick={onApply} title={`${v.desc}\n\n10 camera moves: ${(v.motionSet || [v.motion]).map((m) => MOTION_STYLES.find((x) => x.id === m)?.name || m).join(' → ')}\nTemplates: ${templateLook(v.tplLook).name} look · ${templateAnimName(v.tplAnim)} animation`}
       className={`text-left rounded-md overflow-hidden border bg-ink-900 ${active ? 'border-accent ring-1 ring-accent' : 'border-ink-600 hover:border-ink-400'}`}>
@@ -94,6 +101,7 @@ function PackTile({ v, active, onApply, src }: { v: VideoStyle; active: boolean;
                 if (L.mask) ctx.restore();
               }
             } else drawFrame(ctx, shots[idx] as any, tf(idx, lt), W, H, 'cover', true);
+            if (packInst) drawTemplate(ctx, packInst[idx], idx === 0 ? Math.min(lt + 0.2, SHOT) : lt, W, H, shots[0] as any, shots[1] as any);
           }} />
         {active && <span className="absolute top-1 right-1 bg-accent text-white rounded-full p-0.5"><Check size={10} /></span>}
       </div>
