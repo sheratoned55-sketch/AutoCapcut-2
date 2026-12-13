@@ -99,10 +99,20 @@ export function AnimationTab() {
             options={[{ value: 'auto', label: 'Auto (by style)' }, { value: 'crossfade', label: 'Crossfade' }, { value: 'zoom-cut', label: 'Zoom cut' }, { value: 'film-burn', label: 'Film burn' }, { value: 'slide', label: 'Slide' }, { value: 'none', label: 'None' }]} />
           <Select label="When transitions happen" value={a.pacing || ''} onChange={(v) => set({ pacing: (v || undefined) as AutoAnimationSettings['pacing'] })}
             options={[
-              { value: '', label: `Auto (${transitionPacing(project) === 'documentary' ? 'documentary pacing' : 'every image change'})` },
-              { value: 'documentary', label: 'Documentary — cuts; dissolve on pauses; dip to black at chapters' },
+              { value: '', label: `Auto (${{ documentary: 'documentary pacing', 'hard-cut': 'YouTube documentary hard cuts', 'every-cut': 'every image change' }[transitionPacing(project)]})` },
+              { value: 'hard-cut', label: 'YouTube documentary — ~95% hard cuts, dip to black at chapters' },
+              { value: 'documentary', label: 'Classic documentary — cuts; dissolve on pauses; dip to black at chapters' },
               { value: 'every-cut', label: 'On every image change (Shorts / energetic)' },
             ]} />
+          <Select label="Shot rhythm" value={String(a.shotLength || 0)} onChange={(v) => set({ shotLength: Number(v) || undefined })}
+            options={[
+              { value: '0', label: 'Off — one shot per image' },
+              { value: '1.8', label: 'Very fast — new framing every ~1.8 s (Shorts)' },
+              { value: '2.2', label: 'Fast — every ~2.2 s' },
+              { value: '3', label: 'YouTube documentary — every ~3 s' },
+              { value: '4', label: 'Calm — every ~4 s (long-form)' },
+            ]} />
+          <p data-qa="shot-rhythm-hint" className="text-2xs text-ink-400 -mt-1">Long images are re-framed (wide → close on another part, new camera move) with a hard cut. Image timing never changes.</p>
           <Slider label="Transition duration" value={a.transitionDuration} min={0.15} max={1.5} step={0.05} onChange={(v) => set({ transitionDuration: v })} disabled={a.transition === 'none'} format={(v) => `${v.toFixed(2)}s`} />
         </div>
       </Section>}

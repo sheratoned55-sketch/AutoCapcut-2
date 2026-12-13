@@ -42,6 +42,8 @@ export const CAPTION_STYLES: CaptionStyleDef[] = [
   S('keyword', 'Keyword Colour', { weight: 900, size: 0.064, maxWords: 4, keywordColor: '#ffd84d', anim: 'pop' }),
   S('emoji', 'Auto Emoji', { font: ROUND, weight: 900, size: 0.066, maxWords: 4, emoji: true, keywordColor: '#7dffb0', anim: 'bounce' }),
   S('classic-yellow', 'Classic Yellow', { weight: 700, size: 0.054, color: '#ffe14d', highlight: '#ffe14d', maxWords: 8, strokeWidth: 0.07, anim: 'none' }),
+  S('callout', 'Keyword Callouts (documentary)', { font: '"Segoe UI Black", "Arial Black", "Segoe UI", sans-serif', weight: 900, size: 0.07, uppercase: true, position: 'center', maxWords: 6, keywordColor: '#ff8a2a', highlight: '#ff8a2a', anim: 'pop', strokeWidth: 0, shadow: true, callout: true }),
+  S('callout-low', 'Keyword Callouts · lower', { font: '"Segoe UI Black", "Arial Black", "Segoe UI", sans-serif', weight: 900, size: 0.058, uppercase: true, position: 'bottom', maxWords: 6, keywordColor: '#ffc23d', highlight: '#ffc23d', anim: 'pop', strokeWidth: 0, shadow: true, callout: true }),
   S('urdu-mix', 'Roman Urdu / Urdu Mix', { font: NASTALIQ, weight: 700, size: 0.06, maxWords: 6, rtl: true, anim: 'fade', bg: 'box', bgColor: 'rgba(0,0,0,0.5)', strokeWidth: 0 }),
 ];
 
@@ -136,6 +138,49 @@ export function buildCaptionLines(transcript: TranscriptWord[], segments: Segmen
         : wordsFromText(text, l.start, l.end);
     }
     return { index: i, start: l.start, end: Math.max(end, l.end), words, text };
+  });
+}
+
+const CALLOUT_SKIP = new Set(['the', 'and', 'but', 'for', 'was', 'were', 'are', 'has', 'had', 'have', 'that', 'this', 'with', 'from', 'than', 'then', 'into', 'its', 'his', 'her', 'their', 'our', 'you', 'they', 'them', 'who', 'which', 'what', 'when', 'where', 'just', 'also', 'not']);
+
+/**
+ * Keyword callouts (documentary style): instead of running subtitles, the
+ * strongest word of a sentence — a number with its unit, a name, a strong
+ * word — pops up on its own for ~2 s, never closer than `minGap` seconds.
+ * Uses the transcript's own word times.
+ */
+export function toCallouts(lines: CapLine[], minGap = 2.6, blocked: [number, number][] = []): CapLine[] {
+  const free = (t: number) => !blocked.some(([a, b]) => t + 1.2 > a && t < b);
+  const picked: { start: number; words: CapWord[] }[] = [];
+  let lastStart = -1e9;
+  // neighbours are looked up across line breaks ("1500 | kilometres")
+  const flat = lines.flatMap((l) => l.words);
+  let base = 0;
+  for (const l of lines) {
+    const off = base; base += l.words.length;
+    let best = -1, score = 0;
+    l.words.forEach((w, i) => {
+      const c = cleanWord(w.text);
+      if (!w.key || !c || !free(w.start)) return;
+      const sc = (/\d/.test(c) ? 3 : 0) + Math.min(c.length, 10) / 10 + (i > 0 && /^\p{Lu}/u.test(c) ? 1 : 0);
+      if (sc > score) { score = sc; best = i; }
+    });
+    if (best < 0) continue;
+    const w = l.words[best];
+    if (w.start - lastStart < minGap) continue;
+    const word = (x: CapWord, key: boolean): CapWord => ({ ...x, text: cleanWord(x.text), key });
+    const parts = [word(w, true)];
+    const nx = flat[off + best + 1], pv = flat[off + best - 1];
+    const ok = (x?: CapWord) => !!x && /^\p{L}{3,}$/u.test(cleanWord(x.text)) && !CALLOUT_SKIP.has(cleanWord(x.text).toLowerCase());
+    if (/^\d/.test(parts[0].text) && ok(nx)) parts.push(word(nx!, false));
+    else if (pv && /^\d/.test(cleanWord(pv.text))) parts.unshift(word(pv, false));
+    picked.push({ start: parts[0].start, words: parts });
+    lastStart = parts[0].start;
+  }
+  return picked.map((p, i) => {
+    const next = picked[i + 1]?.start ?? Infinity;
+    const end = Math.max(p.start + 1.2, Math.min(p.start + 2.2, next - 0.05));
+    return { index: i, start: p.start, end, words: p.words.map((x) => ({ ...x, start: p.start, end })), text: p.words.map((x) => x.text).join(' ') };
   });
 }
 

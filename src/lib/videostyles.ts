@@ -10,6 +10,7 @@ import { flavorForPack } from './sounddesign';
 import { applyDocStyle } from './docstyles';
 import { newTemplateInstance, templateDef } from './templates';
 import { extractKeywords } from './text';
+import { detectMoments, pickMoments, momentToInstance, Density } from './detect';
 
 export interface VideoStyle {
   id: string;
@@ -50,6 +51,14 @@ export interface VideoStyle {
   /** template look + animation this style gives every template */
   tplLook?: string;
   tplAnim?: string;
+  /** when transitions happen (see AutoAnimationSettings.pacing) */
+  pacing?: 'documentary' | 'every-cut' | 'hard-cut';
+  /** shot rhythm in seconds: long images are re-framed into several shots */
+  shotLength?: number;
+  /** a sound on every image change (false: only on text, reveals and transitions) */
+  sfxEveryCut?: boolean;
+  /** place templates on the script's important moments (numbers, places, key words…) */
+  detect?: Density;
 }
 
 export const VIDEO_STYLES: VideoStyle[] = [
@@ -205,6 +214,48 @@ for (const g of DOC_GENRES) for (const v of DOC_VARIANTS) {
   });
 }
 
+// ─── 40 more: Explorer documentaries (v2.7) ───────────────────────
+// The grammar of today's big YouTube documentary channels (wildlife,
+// expeditions, prehistoric life, extreme places), measured on reference
+// videos: ~95% hard cuts on the narration, a new shot every ~2.5–3 s (long
+// images are re-framed: wide → close on another part), slow push-ins and
+// pans, white heavy caps with one orange key word instead of running
+// subtitles, target rings / radar pulses / loupes / danger meters, teal-amber
+// grade with deep blacks, vignette and light grain, whooshes only when text
+// appears, a dip to black at chapters.
+const EXPLORER_MOVES: MotionStyleId[] = ['documentary', 'slow-reveal', 'parallax', 'diagonal-drift', 'tilt-up', 'push-pull', 'slideshow', 'cinematic', 'tilt-down', 'storytelling'];
+const EXP_GENRES: { key: string; name: string; inserts: string[]; motion: MotionStyleId; flavor: string }[] = [
+  { key: 'wildlife-x', name: 'Wildlife Explorer', inserts: ['ex-target', 'ex-loupe', 'ex-danger'], motion: 'documentary', flavor: 'documentary' },
+  { key: 'jungle-x', name: 'Deep Jungle Expedition', inserts: ['ex-ping', 'ex-radar', 'ex-danger'], motion: 'slow-reveal', flavor: 'cinematic' },
+  { key: 'prehistoric-x', name: 'Prehistoric Beasts', inserts: ['ex-blueprint', 'ex-target', 'ex-heartbeat'], motion: 'parallax', flavor: 'cinematic' },
+  { key: 'extreme-x', name: 'Extreme Places', inserts: ['ex-ping', 'ex-radar', 'ex-heartbeat'], motion: 'diagonal-drift', flavor: 'cinematic' },
+  { key: 'predators-x', name: 'Apex Predators', inserts: ['ex-target', 'ex-danger', 'ex-heartbeat'], motion: 'push-pull', flavor: 'true-crime' },
+  { key: 'ocean-x', name: 'Ocean Depths', inserts: ['ex-radar', 'ex-loupe', 'ex-ping'], motion: 'slow-reveal', flavor: 'documentary' },
+  { key: 'polar-x', name: 'Polar & Desert Survival', inserts: ['ex-ping', 'ex-heartbeat', 'ex-danger'], motion: 'slideshow', flavor: 'cinematic' },
+  { key: 'evolution-x', name: 'Evolution Explained', inserts: ['ex-blueprint', 'ex-loupe', 'ex-target'], motion: 'documentary', flavor: 'documentary' },
+  { key: 'insects-x', name: 'Insects & Tiny Monsters', inserts: ['ex-loupe', 'ex-blueprint', 'ex-danger'], motion: 'push-pull', flavor: 'horror' },
+  { key: 'caves-x', name: 'Caves & Underground', inserts: ['ex-radar', 'ex-heartbeat', 'ex-ping'], motion: 'tilt-down', flavor: 'horror' },
+];
+const EXP_VARIANTS: { key: string; name: string; desc: string; v: Partial<VideoStyle> }[] = [
+  { key: 'explorer', name: 'Explorer', desc: 'hard cuts, a new shot every ~3 s, orange keyword callouts, target rings, teal-amber grade', v: { shotLength: 3, caption: 'callout', detect: 'normal', intro: 'hook', amount: 0.09 } },
+  { key: 'fast-hook', name: 'Fast Hook', desc: 'faster rhythm (~2.2 s shots), punch-ins on key words, more callouts — high retention', v: { shotLength: 2.2, caption: 'callout', detect: 'rich', punchIn: true, intro: 'hook', amount: 0.1 } },
+  { key: 'long-form', name: 'Long-form', desc: 'for 30 min – 2 h videos: ~4 s shots, fewer graphics, callouts at the bottom', v: { shotLength: 4, caption: 'callout-low', detect: 'light', amount: 0.08 } },
+  { key: 'shorts-x', name: 'Shorts', desc: '9:16: ~1.8 s shots, centred keyword callouts, punch-ins', v: { shotLength: 1.8, caption: 'callout', detect: 'rich', punchIn: true, amount: 0.11, subscribe: true } },
+];
+for (const g of EXP_GENRES) for (const ev of EXP_VARIANTS) {
+  VIDEO_STYLES.push({
+    id: `${g.key}--${ev.key}`, name: `${g.name} · ${ev.name}`, group: 'Explorer Documentary',
+    desc: `${g.name}: ${ev.desc}`,
+    motion: g.motion, amount: 0.09, transitions: ['fade-black', 'dissolve'], transitionDuration: 0.5, punchIn: false,
+    caption: 'callout', look: 'explorer-doc', flavor: g.flavor,
+    motionSet: [g.motion, ...EXPLORER_MOVES.filter((m) => m !== g.motion)].slice(0, 10),
+    tplLook: 'explorer', tplAnim: 'builtin', pacing: 'hard-cut', sfxEveryCut: false,
+    inserts: ev.key === 'long-form' ? g.inserts.slice(0, 2) : g.inserts,
+    outro: ev.key !== 'shorts-x',
+    ...ev.v,
+  });
+}
+
 // ─── Every style: 10 camera moves + a template look/animation ────
 const SETS: Record<string, MotionStyleId[]> = {
   calm: ['documentary', 'slow-reveal', 'tilt-up', 'diagonal-drift', 'storytelling', 'parallax', 'tilt-down', 'cinematic', 'float-up', 'push-pull'],
@@ -346,11 +397,32 @@ export function buildAutoTemplates(v: VideoStyle, project: Project): TemplateIns
   if (v.inserts?.length && segs.length > 2) {
     const n = v.inserts.length;
     v.inserts.forEach((tid, k) => {
-      const sg = segs[Math.min(segs.length - 1, 1 + Math.floor(((k + 0.5) * (segs.length - 1)) / n))];
+      let sg = segs[Math.min(segs.length - 1, 1 + Math.floor(((k + 0.5) * (segs.length - 1)) / n))];
+      if (NEEDS_NAME.has(tid)) {
+        // pins / targets / radar point at something with a name: use the nearest sentence that has one
+        const at = segs.indexOf(sg);
+        const named = [...segs.slice(at), ...segs.slice(0, at).reverse()].find((x) => properOf(x.text));
+        if (!named) return;
+        sg = named;
+      }
       add(tid, sg.startTime + 0.3, Math.min(templateDefaultDur(tid), Math.max(2.5, sg.endTime - sg.startTime - 0.3)), fillTexts(tid, sg.text, project.name));
     });
   }
   if (v.outro) add('outro-card', Math.max(0, total - 5.5), 5.5, { title: 'Thanks for watching', cta: 'SUBSCRIBE FOR MORE', next: 'Next: another untold story' });
+  if (v.detect) {
+    // the script's own important moments (numbers, places, people, key words…), in the style's graphics
+    try {
+      const existing = [...(project.templateInstances || []), ...out];
+      const p2 = { ...project, templateInstances: existing };
+      const explorer = v.tplLook === 'explorer';
+      for (const m of pickMoments(p2, detectMoments(p2), v.detect)) {
+        const inst = momentToInstance(m, explorer);
+        if (inst.start + inst.duration > total || !free(inst.start, inst.start + inst.duration)) continue;
+        inst.auto = true;
+        out.push(inst); taken.push([inst.start, inst.start + inst.duration]);
+      }
+    } catch { /* detection is optional */ }
+  }
   return out.sort((a, b) => a.start - b.start);
 }
 
@@ -363,14 +435,14 @@ export function applyVideoStyle(project: Project, id: string, opts: { templates:
   up.autoAnimation = {
     ...baseAnim, enabled: true, kenBurns: true, motionStyle: v.motion, kenBurnsAmount: v.amount, punchIn: v.punchIn,
     transition: v.transitions.length ? 'auto' : 'none', transitionSet: v.transitions, transitionDuration: v.transitionDuration, pack: v.id,
-    motionSet: v.motionSet,
+    motionSet: v.motionSet, pacing: v.pacing, shotLength: v.shotLength,
   };
   // the style's template look, unless the user picked their own
   if (!project.templateLook?.locked) up.templateLook = { look: v.tplLook, anim: v.tplAnim };
   if (opts.captions) up.captions = { ...(project.captions || { enabled: true }), enabled: project.captions?.enabled ?? true, styleId: v.caption, overrides: undefined };
   if (opts.sounds) {
     const mix = { ...DEFAULT_AUDIO_MIX, ...(project.audioMix || {}) };
-    up.audioMix = { ...mix, sfx: { ...DEFAULT_AUDIO_MIX.sfx, ...(mix.sfx || {}), smart: true, flavor: v.flavor || flavorForPack(v.id) } };
+    up.audioMix = { ...mix, sfx: { ...DEFAULT_AUDIO_MIX.sfx, ...(mix.sfx || {}), smart: true, flavor: v.flavor || flavorForPack(v.id), ...(v.sfxEveryCut !== undefined ? { everyCut: v.sfxEveryCut } : {}) } };
   }
   const userTemplates = (project.templateInstances || []).filter((t) => !t.auto);
   up.templateInstances = opts.templates ? [...userTemplates, ...buildAutoTemplates(v, { ...project, templateInstances: userTemplates })].sort((a, b) => a.start - b.start) : userTemplates;
@@ -378,6 +450,9 @@ export function applyVideoStyle(project: Project, id: string, opts: { templates:
 }
 
 const templateDefaultDur = (id: string) => templateDef(id)?.defaultDuration || 4;
+const NEEDS_NAME = new Set(['ex-ping', 'ex-target', 'ex-radar']);
+/** A real name in the sentence (capitalised mid-sentence word), if any. */
+const properOf = (sentence: string) => extractKeywords(sentence, 3).find((w) => /^\p{Lu}/u.test(w) && !/^\d+$/.test(w));
 
 /** Fill a template's text fields from a script sentence (keeps sample numbers/positions). */
 function fillTexts(id: string, sentence: string, projectName: string): Record<string, string> {
@@ -389,9 +464,23 @@ function fillTexts(id: string, sentence: string, projectName: string): Record<st
   const phrase = kw.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') || projectName;
   const short = sentence.length > 90 ? sentence.slice(0, 87).trim() + '…' : sentence;
   const out: Record<string, string> = {};
+  if (id.startsWith('ex-')) {
+    // Explorer graphics: only a real name from the sentence, otherwise the template's own clean wording
+    if (proper) for (const k of ['label', 'place', 'title']) if (d.fields.some((x) => x.key === k) && id !== 'ex-danger' && id !== 'ex-heartbeat') out[k] = proper;
+    if (id === 'ex-blueprint') out.fig = `FIG. 01 — ${(proper || kw[0] || 'detail').toUpperCase()}`;
+    if (id === 'ex-ping') out.coords = '';
+    if (id === 'ex-target' || id === 'ex-radar') out.sub = year || '';
+    if (id === 'ex-loupe') out.label = proper ? `${proper} — up close` : 'Look closer';
+    return out;
+  }
   for (const fd of d.fields) {
     const k = fd.key;
-    if (['x', 'y', 'values', 'labels', 'number', 'value', 'prefix', 'suffix', 'stars'].includes(k)) continue;
+    if (k === 'value' && /\d/.test(sentence)) { out[k] = (sentence.match(/\d[\d,.]*/) || [''])[0].replace(/[.,]$/, ''); continue; }
+    if (['x', 'y', 'values', 'labels', 'number', 'value', 'prefix', 'suffix', 'stars', 'level', 'zoom'].includes(k)) continue;
+    if (k === 'highlight') { out[k] = (proper || kw[0] || '').toUpperCase(); continue; }
+    if (k === 'place') { out[k] = proper || phrase; continue; }
+    if (k === 'coords') { out[k] = year || ''; continue; }
+    if (k === 'fig') { out[k] = `FIG. 01 — ${(kw[0] || 'detail').toUpperCase()}`; continue; }
     if (k === 'name' || k === 'label' || k === 'headline' || k === 'tag') out[k] = (proper || phrase).toUpperCase();
     else if (k === 'title') out[k] = d.group === 'Location & Time' ? (id === 'pl-date' ? (year || phrase) : id === 'pl-day' ? fd.def : (proper || phrase)) : d.group === 'Lower Thirds' ? (year ? `${phrase} · ${year}` : phrase) : phrase;
     else if (k === 'sub' || k === 'detail') out[k] = year || kw.slice(1).join(' · ') || '';

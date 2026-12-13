@@ -201,6 +201,8 @@ export interface CaptionStyleDef {
   letterbox?: boolean;
   italic?: boolean;
   rtl?: boolean;
+  /** keyword callouts: only the key word (or number + word) of each sentence pops up, not running subtitles */
+  callout?: boolean;
 }
 
 export interface CaptionSettings {
@@ -271,7 +273,7 @@ export interface MyTemplate {
   layers: MyTemplateLayer[];
 }
 
-export type GradePresetId = 'none' | 'teal-orange' | 'vintage-film' | 'dark-moody' | 'golden-hour' | 'bw-archive' | 'sepia-1900' | 'cold-archive' | 'faded-70s';
+export type GradePresetId = 'none' | 'teal-orange' | 'explorer' | 'vintage-film' | 'dark-moody' | 'golden-hour' | 'bw-archive' | 'sepia-1900' | 'cold-archive' | 'faded-70s';
 
 export interface GradeSettings {
   preset: GradePresetId;
@@ -337,7 +339,13 @@ export interface AutoAnimationSettings {
    * long pause. 'every-cut': a transition on every image change.
    * Empty = chosen from the style's transitions.
    */
-  pacing?: 'documentary' | 'every-cut';
+  pacing?: 'documentary' | 'every-cut' | 'hard-cut';
+  /**
+   * Shot rhythm (seconds). A long image is shown as several shots of about
+   * this length — a hard cut to a new framing (wide / close on another part)
+   * with its own camera move. Timing of images never changes. 0/empty = off.
+   */
+  shotLength?: number;
 }
 
 export type MotionStyleId = 'documentary' | 'storytelling' | 'cinematic' | 'viral' | 'handheld' | 'slideshow' | 'news' | 'dreamy' | 'trailer' | 'explainer'

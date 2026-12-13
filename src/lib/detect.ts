@@ -223,10 +223,34 @@ export function pickMoments(project: Project, cands: Moment[], density: Density 
   return chosen.sort((x, y) => x.start - y.start);
 }
 
-export function momentToInstance(m: Moment): TemplateInstance {
-  const inst = newTemplateInstance(m.templateId, m.start);
-  inst.duration = m.duration;
-  inst.texts = { ...inst.texts, ...m.texts };
+const LABEL_SKIP = new Set(['a', 'an', 'the', 'of', 'in', 'on', 'at', 'to', 'for', 'and', 'or', 'here', 'there', 'have', 'has', 'had', 'been', 'was', 'were', 'is', 'are', 'be', 'that', 'which', 'who', 'it', 'its', 'than', 'more', 'over', 'about', 'some', 'every', 'all']);
+/** A short label for a big number: the few meaningful words right after it ("90 percent of the species here have never been studied" → "species never studied"). */
+function shortStatLabel(m: Moment, tx: Record<string, string>): string {
+  const sent = m.sentence || '';
+  const at = m.value ? sent.indexOf(m.value) : -1;
+  const after = (at >= 0 ? sent.slice(at + m.value.length) : tx.label || '').replace(/[.?!]+$/, '');
+  const unit = (tx.suffix || '').trim().toLowerCase();
+  const words = after.split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}'-]/gu, '')).filter(Boolean)
+    .filter((w, i) => !(i === 0 && (w.toLowerCase() === unit || /^(percent|per|cent|%)$/i.test(w))))
+    .filter((w) => !LABEL_SKIP.has(w.toLowerCase()));
+  const out = words.slice(0, 4).join(' ');
+  return out || (tx.label || '').split(/\s+/).slice(0, 4).join(' ');
+}
+
+/** Explorer-look equivalents of the documentary templates (same meaning, YouTube-documentary graphics). */
+function explorerVersion(m: Moment): { id: string; texts: Record<string, string> } | null {
+  const tx = m.texts;
+  if (m.templateId === 'doc-stat') return { id: 'ex-stat', texts: { value: tx.value ?? '', prefix: tx.prefix ?? '', suffix: tx.suffix ?? '', label: shortStatLabel(m, tx) } };
+  if (m.templateId === 'doc-keyword') { const word = tx.word || m.value; return { id: 'ex-keyword', texts: { text: [word, tx.sub].filter(Boolean).join(' '), highlight: word } }; }
+  if (m.templateId === 'doc-location') return { id: 'ex-ping', texts: { place: tx.place || m.value, coords: tx.detail || '' } };
+  return null;
+}
+
+export function momentToInstance(m: Moment, explorer = false): TemplateInstance {
+  const ex = explorer ? explorerVersion(m) : null;
+  const inst = newTemplateInstance(ex ? ex.id : m.templateId, m.start);
+  inst.duration = ex ? Math.min(m.duration, templateDef(ex.id)?.defaultDuration ?? m.duration) : m.duration;
+  inst.texts = { ...inst.texts, ...(ex ? ex.texts : m.texts) };
   inst.detected = m.kind;
   return inst;
 }

@@ -4,7 +4,7 @@
 import { CaptionStyleDef, Clip, ClipTransition, MediaItem, MotionStyleId, Project, TemplateInstance } from '../types';
 import { TimelineRenderCtx, DrawSource } from './render';
 import { motionTransform, DEFAULT_AUTO_ANIM, DEFAULT_GRADE, drawGrain, drawGradeTints, drawVignette, gradeFilter, kenBurnsPlan, kenBurnsTransform, meanLuminance, punchScale } from './fx';
-import { buildCaptionLines, CapLine, drawCaptions, resolveCaptionStyle } from './captions';
+import { buildCaptionLines, CapLine, drawCaptions, resolveCaptionStyle, toCallouts } from './captions';
 import { drawTemplate, templateDef } from './templates';
 import { TimeRemap, SfxEvent, DEFAULT_AUDIO_MIX } from './audiomix';
 import { transitionDefaultDuration } from './transitions';
@@ -39,7 +39,7 @@ function h01(...parts: (string | number)[]): number {
 /** Transitions that suit a calm documentary edit. */
 const SOFT = new Set(['dissolve', 'fade-black', 'fade-white', 'film-burn', 'light-leak', 'wipe-left', 'flash-black', 'flash-white']);
 
-export function transitionPacing(project: Project): 'documentary' | 'every-cut' {
+export function transitionPacing(project: Project): 'documentary' | 'every-cut' | 'hard-cut' {
   const aa = { ...DEFAULT_AUTO_ANIM, ...(project.autoAnimation || {}) };
   if (aa.pacing) return aa.pacing;
   const set = aa.transitionSet?.length ? aa.transitionSet : AUTO_SETS[aa.style || 'documentary'] || ['dissolve'];
@@ -81,7 +81,17 @@ export function effectiveTransitions(project: Project): Record<string, ClipTrans
     if (c.media.id === prev.media.id) continue; // same image extended — no transition
     let id: string | null;
     let dur = aa.transitionDuration;
-    if (pacing === 'documentary') {
+    if (pacing === 'hard-cut') {
+      // modern YouTube documentary: ~95% straight cuts on the narration; a dip
+      // to black at a chapter or a long pause, a short dissolve only now and
+      // then on a clear pause between sentences
+      const newSentence = c.segmentIndex !== prev.segmentIndex;
+      const pause = pauseAt(words, c.start);
+      const chapter = chapters.some((t) => Math.abs(t - c.start) < 1.2);
+      if (newSentence && (chapter || (pause !== null && pause >= 1.6))) { id = 'fade-black'; dur = 0.6; }
+      else if (newSentence && pause !== null && pause >= 1.0 && h01(project.id || 'p', 'hc', i) < 0.3) { id = 'dissolve'; dur = 0.4; }
+      else id = null;
+    } else if (pacing === 'documentary') {
       // documentary grammar: cut inside a sentence, dissolve on a pause, dip to black at a chapter
       const newSentence = c.segmentIndex !== prev.segmentIndex;
       const pause = pauseAt(words, c.start);
@@ -121,9 +131,15 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
   const capSet = project.captions;
   const captionStyle = resolveCaptionStyle(capSet, captionPresets);
   const hidden = capSet?.hiddenLines || [];
-  const captionLines = buildCaptionLines(project.transcript || [], project.segments || [], captionStyle.maxWords, capSet)
-    .filter((l) => !hidden.some((h) => Math.abs(h - l.start) < 0.02));
   const templates = [...(project.templateInstances || [])].sort((a, b) => a.start - b.start);
+  const built = buildCaptionLines(project.transcript || [], project.segments || [], captionStyle.maxWords, capSet);
+  // callouts give way to template graphics (one piece of text on screen at a time)
+  const callouts = captionStyle.callout
+    ? toCallouts(built, 2.6, templates.map((t) => [t.start, t.start + t.duration] as [number, number]))
+      .filter((l) => !templates.some((t) => l.start < t.start + t.duration && t.start < l.end))
+    : null;
+  const captionLines = (callouts || built)
+    .filter((l) => !hidden.some((h) => Math.abs(h - l.start) < 0.02));
   const total = Math.max(project.audioDuration || 0, clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0));
   const remap = new TimeRemap(total, project.silence?.enabled ? project.silence.cuts : []);
 
@@ -169,6 +185,37 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
     } else hooks.motion = ms === 'documentary'
       ? (c, idx, localT) => kenBurnsTransform(plan[idx] ?? 0, localT, c.duration, aa.kenBurnsAmount)
       : (c, idx, localT) => motionTransform(ms, plan[idx] ?? 0, idx, localT, c.duration, aa.kenBurnsAmount);
+  }
+  // Shot rhythm: a long image becomes several shots (hard cut to a new framing
+  // with its own move) — like a documentary editor re-framing the same photo.
+  // Only the picture changes; the image's start, length and order stay as they are.
+  const L = aa.shotLength || 0;
+  if (hooks.motion && L > 0) {
+    const inner = hooks.motion;
+    const moves = (aa.motionSet || []).filter(Boolean) as MotionStyleId[];
+    const pool: MotionStyleId[] = moves.length ? moves : [aa.motionStyle || 'documentary'];
+    const pid = project.id || 'p';
+    hooks.motion = (c, idx, localT) => {
+      if (!c.isImage) return inner(c, idx, localT);
+      const Le = c.start < 30 ? L * 0.75 : L; // the hook runs a little faster
+      const n = c.duration >= Le * 1.6 ? Math.max(2, Math.round(c.duration / Le)) : 1;
+      if (n === 1) return inner(c, idx, localT);
+      const seg = c.duration / n;
+      const j = Math.min(n - 1, Math.floor(localT / seg));
+      const lt = localT - j * seg;
+      if (j === 0) return inner({ ...c, duration: seg }, idx, lt);
+      const key = c.media.id + '@' + Math.round(c.start * 100);
+      const prevM = j > 1 ? pool[Math.floor(h01(pid, 'sm', key, j - 1) * pool.length) % pool.length] : null;
+      let m = pool[Math.floor(h01(pid, 'sm', key, j) * pool.length) % pool.length];
+      if (m === prevM && pool.length > 1) m = pool[(pool.indexOf(m) + 1) % pool.length];
+      const tf = m === 'documentary'
+        ? kenBurnsTransform(Math.floor(h01(pid, 'kb', key, j) * 8), lt, seg, aa.kenBurnsAmount)
+        : motionTransform(m, Math.floor(h01(pid, 'kb', key, j) * 8), idx + j, lt, seg, aa.kenBurnsAmount);
+      // framing: close-ups on odd shots, medium on even ones; aimed at a part of the picture (biased to the upper half, where faces and subjects usually are)
+      const s = j % 2 === 1 ? 1.3 + 0.14 * h01(pid, 'fs', key, j) : 1.12 + 0.08 * h01(pid, 'fs', key, j);
+      const room = ((s - 1) / 2) * 0.85;
+      return { ...tf, scale: tf.scale * s, translateX: tf.translateX + (h01(pid, 'fx', key, j) * 2 - 1) * room, translateY: tf.translateY + (0.1 + 0.55 * h01(pid, 'fy', key, j)) * room };
+    };
   }
   if (punchTimes.length) hooks.punch = (t) => punchScale(t, punchTimes);
 

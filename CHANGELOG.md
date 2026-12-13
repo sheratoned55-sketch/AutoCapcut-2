@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.7.0
+
+**Explorer Documentary — the editing style of today's big YouTube documentary channels**
+Measured on four reference videos (17–34 min, 0.2–4.5 M views): a hard cut ~95% of the time, a new shot every 2.5–3 s (faster in the first 30 s), slow push-ins and pans, white heavy capitals with one orange key word instead of running subtitles, target rings / radar pulses / loupes / danger meters, teal-amber grade with deep blacks, vignette and light grain, and a whoosh only when text appears. All of that is now in the app:
+- **40 new styles** (Style tab → *Explorer Documentary*): Wildlife Explorer, Deep Jungle Expedition, Prehistoric Beasts, Extreme Places, Apex Predators, Ocean Depths, Polar & Desert Survival, Evolution Explained, Insects & Tiny Monsters, Caves & Underground — each in 4 cuts: **Explorer** (~3 s shots), **Fast Hook** (~2.2 s, punch-ins), **Long-form** (~4 s, for 30 min – 2 h videos) and **Shorts** (~1.8 s). 385 styles in total.
+- **Shot rhythm** (Animation → Auto motion): a long image is shown as several shots — a hard cut to a new framing (wide → close on another part of the picture) with its own camera move — like an editor re-framing a photo. Image timing never changes; framing never shows an edge.
+- **YouTube documentary pacing** (When transitions happen → *hard cuts*): straight cuts on the narration, a dip to black only at a chapter or a very long pause, an occasional short dissolve.
+- **Keyword callouts** (two new caption styles): only the strongest word of a sentence pops up — a number keeps its unit ("1500 KILOMETRES", "90 PERCENT"), names and strong words in orange — never closer than 2.6 s apart and never on top of a template graphic.
+- **9 Explorer templates** (168 in total): Keyword Slam, Orange Stat (counts up), Target Lock, Radar Pulse, Detail Loupe (magnifies part of your picture), Danger Meter, Heartbeat Line, Blueprint Grid, Map Ping. New template look **Explorer Orange**.
+- Explorer styles place graphics on the script's own important moments (numbers, places, dates, key words) automatically; pins / targets only point at real names from the script, other graphics keep clean wording.
+- New colour look **Explorer Documentary** (teal shadows, amber highlights, crushed blacks, vignette, light grain).
+
 ## 2.6.0
 
 **New export engine (desktop app): FFmpeg, all CPU cores + the graphics chip**
