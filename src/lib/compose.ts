@@ -279,7 +279,7 @@ export function bindPost(project: Project, comp: ComposeResult, getSource: (id: 
   const tplSources = templates.map((t) => templateSources(project, t));
   return (ctx, time, clip, idx) => {
     const preset = clip ? (grade.perClip?.[clip.media.id] || grade.preset) : grade.preset;
-    if (preset !== 'none') drawGradeTints(ctx, preset, grade.intensity ?? 1, W, H);
+    if (preset !== 'none' && !(grade as { tintsBaked?: boolean }).tintsBaked) drawGradeTints(ctx, preset, grade.intensity ?? 1, W, H);
     if (film) drawFilmFx(ctx, time, W, H, film);
     if (grade.vignette) drawVignette(ctx, grade.vignetteStrength, W, H);
     if (grade.grain) drawGrain(ctx, time, grade.grainStrength, W, H);

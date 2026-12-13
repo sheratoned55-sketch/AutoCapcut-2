@@ -129,7 +129,7 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
         lastReport = now;
         const el = (now - t0) / 1000, rate = (i + 1) / Math.max(0.001, el);
         const left = Math.max(0, Math.round((totalFrames - i - 1) / rate));
-        report(0.1 + (i / totalFrames) * 0.88, `Rendering video — frame ${i + 1}/${totalFrames} · ${rate.toFixed(0)} fps · ${input.encoderLabel} · ~${left >= 3600 ? `${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min` : left >= 60 ? `${Math.floor(left / 60)} min ${left % 60}s` : `${left}s`} left`);
+        report(0.1 + (i / totalFrames) * 0.88, `Rendering — frame ${i + 1}/${totalFrames} · speed ${rate.toFixed(0)} frames/s (video ${fps} fps) · ${input.encoderLabel} · ~${left >= 3600 ? `${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min` : left >= 60 ? `${Math.floor(left / 60)} min ${left % 60}s` : `${left}s`} left`);
       }
     }
     await Promise.all(inflight);

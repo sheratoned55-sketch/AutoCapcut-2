@@ -8,6 +8,8 @@
 // decoding every photo again.
 import { Project } from '../types';
 import type { DrawSource } from './render';
+import { drawGradeTints } from './fx';
+import type { GradePresetId } from '../types';
 import { templateSources } from './compose';
 
 export type FilterFor = (mediaId: string, src: DrawSource | null) => string;
@@ -29,7 +31,7 @@ export function videoIds(project: Project): Set<string> {
 }
 
 /** Decode, pre-scale (high quality) and optionally bake a colour filter into one picture. */
-export async function decodeImage(blob: Blob, W: number, H: number, filterOf?: (bmp: ImageBitmap) => string): Promise<Decoded> {
+export async function decodeImage(blob: Blob, W: number, H: number, filterOf?: (bmp: ImageBitmap) => string, tint?: { preset: GradePresetId; intensity: number } | null): Promise<Decoded> {
   const full = await createImageBitmap(blob);
   let bmp = full;
   const f = Math.max(W / full.width, H / full.height) * HEADROOM;
@@ -48,6 +50,7 @@ export async function decodeImage(blob: Blob, W: number, H: number, filterOf?: (
   const baked = !!filter && filter !== 'none';
   if (baked) g.filter = filter;
   g.drawImage(bmp, 0, 0);
+  if (tint && tint.preset !== 'none') { g.filter = 'none'; drawGradeTints(g, tint.preset, tint.intensity, bmp.width, bmp.height); }
   const out = 'transferToImageBitmap' in cv ? (cv as OffscreenCanvas).transferToImageBitmap() : await createImageBitmap(cv as HTMLCanvasElement);
   bmp.close();
   return { bmp: out, baked };
@@ -62,16 +65,22 @@ export class SharedDecoder {
   private cache = new Map<string, Promise<Decoded | null>>();
   private clipIds: Set<string>;
   private vids: Set<string>;
+  private tintBake: ((id: string) => { preset: GradePresetId; intensity: number } | null) | null = null;
   constructor(project: Project, private blobs: Map<string, Blob>, private W: number, private H: number, private filterFor?: FilterFor, private keep = 10) {
     this.clipIds = new Set(project.clips.filter((c) => c.isImage).map((c) => c.media.id));
     this.vids = videoIds(project);
+  }
+  /** Bake the grade's colour layers into the pictures (CPU drawing) — or stop doing so. Clears the cache. */
+  setTintBake(f: ((id: string) => { preset: GradePresetId; intensity: number } | null) | null) {
+    this.tintBake = f;
+    this.close();
   }
   get(id: string): Promise<Decoded | null> {
     const hit = this.cache.get(id);
     if (hit) { this.cache.delete(id); this.cache.set(id, hit); return hit; } // refresh LRU position
     const blob = this.blobs.get(id);
     const p = !blob || this.vids.has(id) ? Promise.resolve(null)
-      : decodeImage(blob, this.W, this.H, this.filterFor && this.clipIds.has(id) ? (b) => this.filterFor!(id, b) : undefined).catch(() => null);
+      : decodeImage(blob, this.W, this.H, this.filterFor && this.clipIds.has(id) ? (b) => this.filterFor!(id, b) : undefined, this.tintBake && this.clipIds.has(id) ? this.tintBake(id) : null).catch(() => null);
     this.cache.set(id, p);
     while (this.cache.size > this.keep) {
       const [old, op] = this.cache.entries().next().value as [string, Promise<Decoded | null>];

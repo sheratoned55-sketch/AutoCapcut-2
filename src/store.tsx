@@ -10,6 +10,11 @@ import { exportCapCutDraft, exportSrtCsv, importTemplateFromFolder, simulateExpo
 import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal, frameDims } from './lib/render';
 import { SourceWindow, SharedDecoder } from './lib/exportsources';
 import { FramePool, canRenderInParallel, workerCount, mainThreadMask } from './lib/exportpool';
+import { DEFAULT_GRADE } from './lib/fx';
+import type { GradePresetId } from './types';
+
+/** Per session: which draws faster on this computer (graphics chip or CPU), per output size. */
+const renderChoice = new Map<string, { mode: 'gpu' | 'cpu'; why: string }>();
 import { exportWithFfmpeg, pickFfmpegEncoder, FfmpegBridge, FfxPref } from './lib/ffrender';
 import { exportLive } from './lib/exportlive';
 import { catalogFor } from './lib/animations';
@@ -1335,23 +1340,85 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (orig) rc.filterFor = (id, src) => (win.isBaked(id) ? 'none' : orig(id, src));
       return rc;
     };
-    const parallel = (output: 'videoframe' | 'i420') => canRenderInParallel(project) ? async (totalFrames: number, W: number, H: number, fps: number) => {
-      const n = workerCount();
+    // The grade's colour layers per picture (baked into the pictures when the CPU draws).
+    const gradeAll = { ...DEFAULT_GRADE, ...(project.grade || {}) };
+    const tintOf = (id: string): { preset: GradePresetId; intensity: number } | null => {
+      const preset = (gradeAll.perClip?.[id] || gradeAll.preset) as GradePresetId;
+      return preset && preset !== 'none' ? { preset, intensity: gradeAll.intensity ?? 1 } : null;
+    };
+    const hc = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
+    // CPU drawing: leave cores for x264 when the CPU also encodes
+    const workersFor = (mode: 'gpu' | 'cpu', cpuEncoder: boolean) => mode === 'gpu'
+      ? Math.max(1, Math.min(3, hc - 1))
+      : cpuEncoder ? Math.max(1, Math.min(4, Math.floor(hc / 2))) : workerCount();
+    const startPool = async (mode: 'gpu' | 'cpu', n: number, totalFrames: number, W: number, H: number, fps: number, mask: Uint8Array, output: 'videoframe' | 'i420') => {
+      decoder.setTintBake(mode === 'cpu' ? tintOf : null);
+      const p = new FramePool(totalFrames, W * H > 2_100_000 ? 4 : 8);
+      await p.start(n, { project, presets, decoder, W, H, fps, mask, output, render: mode, tintsBaked: mode === 'cpu' });
+      return p;
+    };
+    /** Frames per second a pool delivers (after a short warm-up), measured for ~2 s. */
+    const measure = async (p: FramePool, totalFrames: number, mask: Uint8Array) => {
+      let i = 0, got = 0, t0 = 0;
+      const limit = Math.min(totalFrames, 240);
+      while (i < limit) {
+        const f = await p.next(i);
+        i++;
+        if (f === null) continue;
+        got++;
+        if (got === 6) t0 = performance.now();
+        if (got > 6 && performance.now() - t0 > 2200) break;
+      }
+      void mask;
+      return got > 7 && t0 ? ((got - 6) * 1000) / (performance.now() - t0) : 0;
+    };
+    const parallel = (output: 'videoframe' | 'i420', cpuEncoder = false) => canRenderInParallel(project) ? async (totalFrames: number, W: number, H: number, fps: number) => {
       try {
-        onProgress(0.09, `Starting ${n} render workers…`);
         const mask = mainThreadMask(project, totalFrames, fps, (t) => (comp.remap.identity ? t : comp.remap.outToSrc(t)));
-        (pool as FramePool | null)?.dispose();
-        pool = new FramePool(totalFrames, W * H > 2_100_000 ? 4 : 8);
-        await pool.start(n, { project, presets, decoder, W, H, fps, mask, output });
+        (pool as FramePool | null)?.dispose(); pool = null;
+        let mode: 'gpu' | 'cpu' = 'cpu';
+        let why = '';
+        if (output === 'i420') {
+          // Which draws faster on THIS computer: the graphics chip or the CPU cores?
+          const key = `${W}x${H}|${cpuEncoder}`;
+          const known = renderChoice.get(key);
+          const forced = (globalThis as { __acRender?: 'gpu' | 'cpu' }).__acRender; // support / tests
+          if (forced) { mode = forced; why = 'forced'; }
+          else if (known) { mode = known.mode; why = known.why; }
+          else {
+            onProgress(0.08, 'Testing the graphics chip and the CPU on your project…');
+            const gn = workersFor('gpu', cpuEncoder), cn = workersFor('cpu', cpuEncoder);
+            let gpuRate = 0, cpuRate = 0, gpuName = '';
+            const gp = await startPool('gpu', gn, totalFrames, W, H, fps, mask, output);
+            const usable = !!gp.info?.gpuYuv && gp.info.software === false;
+            gpuName = gp.info?.renderer || '';
+            if (usable) gpuRate = totalFrames > fps * 45 ? await measure(gp, totalFrames, mask) : 1;
+            gp.dispose();
+            if (usable && totalFrames > fps * 45) {
+              const cp = await startPool('cpu', cn, totalFrames, W, H, fps, mask, output);
+              cpuRate = await measure(cp, totalFrames, mask);
+              cp.dispose();
+            }
+            mode = usable && gpuRate >= cpuRate ? 'gpu' : 'cpu';
+            why = !usable ? `graphics chip not usable for drawing${gpuName ? ` (${gpuName})` : ''}` : totalFrames <= fps * 45 ? `graphics chip (${gpuName})` : `test: graphics chip ${gpuRate.toFixed(0)} vs CPU ${cpuRate.toFixed(0)} frames/s${gpuName ? ` · ${gpuName}` : ''}`;
+            renderChoice.set(key, { mode, why });
+          }
+        }
+        const n = workersFor(mode, cpuEncoder);
+        onProgress(0.09, `Starting ${n} render workers (${mode === 'gpu' ? 'graphics chip' : 'CPU'} drawing)…`);
+        pool = await startPool(mode, n, totalFrames, W, H, fps, mask, output);
+        lastRender = { mode, n, why };
         const onMain = mask.reduce((a, b) => a + b, 0);
-        addLog(`Export: drawing frames on ${n} CPU core${n > 1 ? 's' : ''} in parallel${onMain ? ` (${Math.round((onMain / totalFrames) * 100)}% of frames show a video clip and are drawn on the main thread)` : ''}.`);
+        addLog(`Export: drawing on the ${mode === 'gpu' ? 'graphics chip' : 'CPU'} with ${n} worker${n > 1 ? 's' : ''} (${why || 'default'})${onMain ? ` — ${Math.round((onMain / totalFrames) * 100)}% of frames show a video clip and are drawn on the main thread` : ''}.`);
         return pool;
       } catch (e: any) {
         addLog(`Parallel export not available (${e?.message || e}) — using one core.`, 'warn');
         (pool as FramePool | null)?.dispose(); pool = null;
+        decoder.setTintBake(null);
         return null;
       }
     } : undefined;
+    let lastRender: { mode: 'gpu' | 'cpu'; n: number; why: string } | null = null;
 
     // ── Desktop app: FFmpeg engine (Quick Sync / NVENC / AMF / x264) ──
     const bridge = nativeBridge as FfmpegBridge | null;
@@ -1371,13 +1438,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           try {
             const res = await exportWithFfmpeg({
               bridge, filename: ff.filename, encoder: enc.encoder, encoderLabel: enc.hw ? enc.label.replace(/ \(.*\)$/, '') : 'x264',
-              renderCtxFactory, beforeFrame: (t) => win.ensure(t), frameSourceFactory: parallel('i420'),
+              renderCtxFactory, beforeFrame: (t) => win.ensure(t), frameSourceFactory: parallel('i420', !enc.hw),
               remap: comp.remap, mixerFactory,
               clips: project.clips, audioDuration: project.audioDuration, clipAnimations: project.clipAnimations || {}, transitions: project.transitions || {},
               imageBitmaps: new Map(), videoElements, audioBuffer, settings, onProgress, signal,
             });
             const fpsDone = res.frames / Math.max(0.001, res.seconds);
-            const msg = `${fpsDone.toFixed(0)} frames/s · ${res.frames} frames in ${Math.floor(res.seconds / 60)} min ${Math.round(res.seconds % 60)} s · ${canRenderInParallel(project) ? `${workerCount()} CPU cores drawing` : '1 core drawing'} · FFmpeg ${enc.label} · every frame encoded`;
+            const lr = lastRender as { mode: 'gpu' | 'cpu'; n: number; why: string } | null;
+            const msg = `speed ${fpsDone.toFixed(0)} frames/s (video ${settings.fps} fps) · ${res.frames} frames in ${Math.floor(res.seconds / 3600) ? `${Math.floor(res.seconds / 3600)} h ` : ''}${Math.floor((res.seconds % 3600) / 60)} min ${Math.round(res.seconds % 60)} s · ${lr ? `${lr.mode === 'gpu' ? 'graphics chip' : 'CPU'} drawing ×${lr.n} (${lr.why})` : '1 core drawing'} · FFmpeg ${enc.label} · every frame encoded`;
             addLog(`Export speed: ${msg}`);
             setLastExportStats({ at: Date.now(), text: msg, fps: fpsDone, encoder: enc.label });
             addLog(`Video export complete: ${settings.resolution} @ ${settings.fps}fps → ${res.path}`);

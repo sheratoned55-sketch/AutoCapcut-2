@@ -8,12 +8,13 @@ import { composeProject, buildRenderCtx } from './compose';
 import { renderTimelineFrame } from './render';
 import { Decoded, SourceWindow } from './exportsources';
 import { rgbaToI420 } from './yuv';
+import { GpuYuv } from './gpuyuv';
 
-interface Init { type: 'init'; project: Project; presets: CaptionStyleDef[]; W: number; H: number; fps: number; mask: Uint8Array; output?: 'videoframe' | 'i420' }
+interface Init { type: 'init'; project: Project; presets: CaptionStyleDef[]; W: number; H: number; fps: number; mask: Uint8Array; output?: 'videoframe' | 'i420'; render?: 'gpu' | 'cpu'; tintsBaked?: boolean }
 interface Render { type: 'render'; chunk: number; from: number; to: number }
 interface Bitmap { type: 'bitmap'; req: number; bmp: ImageBitmap | null; baked: boolean }
 
-let st: null | { win: SourceWindow; ctx: OffscreenCanvasRenderingContext2D; canvas: OffscreenCanvas; rc: ReturnType<typeof buildRenderCtx>; fps: number; mask: Uint8Array; remap: ((t: number) => number) | null; i420: boolean; W: number; H: number } = null;
+let st: null | { win: SourceWindow; ctx: OffscreenCanvasRenderingContext2D; canvas: OffscreenCanvas; rc: ReturnType<typeof buildRenderCtx>; fps: number; mask: Uint8Array; remap: ((t: number) => number) | null; i420: boolean; W: number; H: number; yuv: GpuYuv | null } = null;
 const post = (m: unknown, t?: Transferable[]) => (self as unknown as Worker).postMessage(m, t || []);
 
 // picture requests to the main thread
@@ -33,19 +34,25 @@ self.onmessage = async (e: MessageEvent<Init | Render | Bitmap | { type: 'close'
       waiting.delete(m.req);
       r?.(m.bmp ? { bmp: m.bmp, baked: m.baked } : null);
     } else if (m.type === 'init') {
-      const comp = composeProject(m.project, m.presets);
-      const win = new SourceWindow(m.project, new Map(), m.W, m.H, comp.hooks.filterFor, fetchRemote);
-      const rc = buildRenderCtx(m.project, comp, win.get, m.W, m.H);
+      // CPU drawing: the colour layers of the grade are already baked into each picture
+      const project = m.tintsBaked ? { ...m.project, grade: { ...(m.project.grade || {}), tintsBaked: true } as Project['grade'] } : m.project;
+      const comp = composeProject(project, m.presets);
+      const win = new SourceWindow(project, new Map(), m.W, m.H, comp.hooks.filterFor, fetchRemote);
+      const rc = buildRenderCtx(project, comp, win.get, m.W, m.H);
       const orig = rc.filterFor;
       rc.filterFor = orig ? (id, src) => (win.isBaked(id) ? 'none' : orig(id, src)) : undefined;
       const canvas = new OffscreenCanvas(m.W, m.H);
-      // CPU drawing (willReadFrequently): every worker uses its own core, and
-      // frames need no slow copy back from the graphics chip.
-      const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+      // 'gpu': the frame is drawn by the graphics chip (fast blends, shadows,
+      // gradients) and converted to YUV there too; only 3 MB come back.
+      // 'cpu': drawn in software, every worker on its own core (machines
+      // whose graphics chip is missing, blocked or slower than the CPU).
+      const gpu = m.render === 'gpu';
+      const yuv = gpu && m.output === 'i420' ? GpuYuv.create(m.W, m.H) : null;
+      const ctx = canvas.getContext('2d', gpu ? { alpha: false } : { alpha: false, willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
       // photos are already resampled once with the best filter; per-frame bilinear + mipmaps is sharp and twice as fast
       ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium';
-      st = { win, ctx, canvas, rc, fps: m.fps, mask: m.mask, remap: comp.remap.identity ? null : (t) => comp.remap.outToSrc(t), i420: m.output === 'i420', W: m.W, H: m.H };
-      post({ type: 'ready' });
+      st = { win, ctx, canvas, rc, fps: m.fps, mask: m.mask, remap: comp.remap.identity ? null : (t) => comp.remap.outToSrc(t), i420: m.output === 'i420', W: m.W, H: m.H, yuv };
+      post({ type: 'ready', info: { render: gpu ? 'gpu' : 'cpu', gpuYuv: !!yuv, renderer: yuv?.renderer || '', software: yuv ? yuv.software : null } });
     } else if (m.type === 'render' && st) {
       const s = st;
       const dur = Math.round(1_000_000 / s.fps);
@@ -57,7 +64,7 @@ self.onmessage = async (e: MessageEvent<Init | Render | Bitmap | { type: 'close'
         renderTimelineFrame(s.ctx, time, s.rc);
         if (s.i420) {
           // ready-to-encode YUV for FFmpeg (zero-copy hand-over)
-          const yuv = rgbaToI420(s.ctx.getImageData(0, 0, s.W, s.H).data, s.W, s.H);
+          const yuv = s.yuv ? s.yuv.convert(s.canvas) : rgbaToI420(s.ctx.getImageData(0, 0, s.W, s.H).data, s.W, s.H);
           post({ type: 'frame', i, frame: yuv }, [yuv.buffer]);
         } else {
           const frame = new VideoFrame(s.canvas, { timestamp: Math.round((i * 1_000_000) / s.fps), duration: dur });

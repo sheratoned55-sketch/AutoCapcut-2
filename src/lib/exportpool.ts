@@ -63,7 +63,10 @@ export class FramePool {
 
   constructor(private total: number, private chunk = 8) {}
 
-  async start(n: number, init: { project: Project; presets: CaptionStyleDef[]; decoder: SharedDecoder; W: number; H: number; fps: number; mask: Uint8Array; output?: 'videoframe' | 'i420' }) {
+  /** what the workers reported (GPU or CPU drawing, GPU YUV, graphics chip name) */
+  info: { render: 'gpu' | 'cpu'; gpuYuv: boolean; renderer: string; software: boolean | null } | null = null;
+
+  async start(n: number, init: { project: Project; presets: CaptionStyleDef[]; decoder: SharedDecoder; W: number; H: number; fps: number; mask: Uint8Array; output?: 'videoframe' | 'i420'; render?: 'gpu' | 'cpu'; tintsBaked?: boolean }) {
     this.decoder = init.decoder;
     this.mask = init.mask;
     const { decoder, ...rest } = init;
@@ -75,7 +78,7 @@ export class FramePool {
       ready.push(new Promise<void>((res, rej) => {
         w.onmessage = (e) => {
           const m = e.data;
-          if (m.type === 'ready') { this.idle.push(w); res(); }
+          if (m.type === 'ready') { if (m.info) this.info = m.info; this.idle.push(w); res(); }
           else if (m.type === 'frame') this.deliver(m.i, m.frame);
           else if (m.type === 'need') this.serve(w, m.id, m.req);
           else if (m.type === 'done') { this.idle.push(w); this.pump(); }

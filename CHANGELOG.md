@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.9.0
+
+**Export fixed for laptops: drawing moves to the graphics chip**
+- On thin laptops (e.g. Intel i7-8565U, 15 W, Intel UHD 620) exports had become very slow (≈ 5 frames/s, 3 h+ for a 30-minute video). The cause: since 2.5.2 every frame was drawn on the CPU — the grade's colour layers, film effects, vignette, grain and text shadows on every pixel in every worker — while the Intel graphics chip sat idle.
+- Frames are now drawn by the **graphics chip** (Intel / AMD / NVIDIA), and the conversion to video format (YUV) happens there too with a small WebGL program. Only 3 MB per 1080p frame go to FFmpeg, and no per-pixel work is left on the CPU.
+- **Self-tuning:** at the start of a long export the app draws a few real frames of your project on the graphics chip and on the CPU, times both, and uses the faster one on that computer. The choice is remembered for the session. Machines without a usable graphics chip use the CPU automatically.
+- CPU drawing is cheaper too: the grade's colour layers are baked into each picture once instead of being painted over every frame, and fewer drawing workers run when x264 needs the CPU to encode.
+- Progress text is clear: "speed 28 frames/s (video 30 fps)". The speed is how fast frames are made; the video itself always has the frame rate you chose, with every frame.
+- Export tab → Last export shows which engine drew the frames (graphics chip / CPU), why (the test result), and the encoder (Quick Sync / NVENC / AMF / x264).
+- Verified: the GPU conversion matches the CPU conversion within 1 step per pixel. Full exports on both paths have every frame and audio, and look the same (PSNR 41.8 dB).
+
 ## 2.8.1
 
 **Packs sound and cut like themselves**
