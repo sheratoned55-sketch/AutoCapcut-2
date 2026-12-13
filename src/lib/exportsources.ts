@@ -39,17 +39,18 @@ export async function decodeImage(blob: Blob, W: number, H: number, filterOf?: (
       full.close();
     } catch { bmp = full; }
   }
+  // Always finish on a CPU canvas (willReadFrequently): the picture then lives
+  // in normal memory. A picture left on the graphics chip would be copied back
+  // on every frame it is drawn into a CPU-drawn frame — very slow on Windows.
   const filter = filterOf ? filterOf(bmp) : 'none';
-  if (filter && filter !== 'none') {
-    const cv = mkCanvas(bmp.width, bmp.height);
-    const g = (cv as any).getContext('2d') as OffscreenCanvasRenderingContext2D;
-    g.filter = filter;
-    g.drawImage(bmp, 0, 0);
-    const out = 'transferToImageBitmap' in cv ? (cv as OffscreenCanvas).transferToImageBitmap() : await createImageBitmap(cv as HTMLCanvasElement);
-    bmp.close();
-    return { bmp: out, baked: true };
-  }
-  return { bmp, baked: false };
+  const cv = mkCanvas(bmp.width, bmp.height);
+  const g = (cv as any).getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+  const baked = !!filter && filter !== 'none';
+  if (baked) g.filter = filter;
+  g.drawImage(bmp, 0, 0);
+  const out = 'transferToImageBitmap' in cv ? (cv as OffscreenCanvas).transferToImageBitmap() : await createImageBitmap(cv as HTMLCanvasElement);
+  bmp.close();
+  return { bmp: out, baked };
 }
 
 /**

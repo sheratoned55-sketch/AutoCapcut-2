@@ -363,7 +363,7 @@ async function pickAvcCodec(width: number, height: number, fps: number, bitrate:
   return { codec: sw || 'avc1.42001f', hw: false, note: pref === 'software' ? (softwareReason || 'chosen in settings') : 'no hardware encoder on this PC' };
 }
 
-function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
+export function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
   return new Promise((resolve) => {
     const done = () => { video.removeEventListener('seeked', done); resolve(); };
     if (Math.abs(video.currentTime - time) < 0.001) { resolve(); return; }

@@ -9,7 +9,7 @@ import { CaptionStyleDef, Project } from '../types';
 import { SharedDecoder } from './exportsources';
 import RenderWorker from './exportworker?worker&inline';
 
-type Frame = VideoFrame;
+type Frame = VideoFrame | Uint8Array;
 
 export function canRenderInParallel(project: Project): boolean {
   return typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof VideoFrame !== 'undefined'
@@ -19,7 +19,7 @@ export function canRenderInParallel(project: Project): boolean {
 /** Worker count: leave a core for the encoder and the app; at most 4 (memory). */
 export function workerCount(): number {
   const hc = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
-  return Math.max(1, Math.min(4, hc <= 4 ? hc - 1 : hc - 2));
+  return Math.max(1, Math.min(6, hc <= 4 ? hc - 1 : hc - 2));
 }
 
 /**
@@ -63,7 +63,7 @@ export class FramePool {
 
   constructor(private total: number, private chunk = 8) {}
 
-  async start(n: number, init: { project: Project; presets: CaptionStyleDef[]; decoder: SharedDecoder; W: number; H: number; fps: number; mask: Uint8Array }) {
+  async start(n: number, init: { project: Project; presets: CaptionStyleDef[]; decoder: SharedDecoder; W: number; H: number; fps: number; mask: Uint8Array; output?: 'videoframe' | 'i420' }) {
     this.decoder = init.decoder;
     this.mask = init.mask;
     const { decoder, ...rest } = init;
@@ -133,7 +133,7 @@ export class FramePool {
 
   dispose() {
     for (const w of this.workers) { try { w.postMessage({ type: 'close' }); } catch { /* gone */ } setTimeout(() => w.terminate(), 2000); }
-    this.frames.forEach((f) => f.close());
+    this.frames.forEach((f) => { if (!(f instanceof Uint8Array)) f.close(); });
     this.frames.clear();
     this.workers = []; this.idle = [];
   }

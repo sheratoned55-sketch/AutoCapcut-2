@@ -7,12 +7,13 @@ import { CaptionStyleDef, Project } from '../types';
 import { composeProject, buildRenderCtx } from './compose';
 import { renderTimelineFrame } from './render';
 import { Decoded, SourceWindow } from './exportsources';
+import { rgbaToI420 } from './yuv';
 
-interface Init { type: 'init'; project: Project; presets: CaptionStyleDef[]; W: number; H: number; fps: number; mask: Uint8Array }
+interface Init { type: 'init'; project: Project; presets: CaptionStyleDef[]; W: number; H: number; fps: number; mask: Uint8Array; output?: 'videoframe' | 'i420' }
 interface Render { type: 'render'; chunk: number; from: number; to: number }
 interface Bitmap { type: 'bitmap'; req: number; bmp: ImageBitmap | null; baked: boolean }
 
-let st: null | { win: SourceWindow; ctx: OffscreenCanvasRenderingContext2D; canvas: OffscreenCanvas; rc: ReturnType<typeof buildRenderCtx>; fps: number; mask: Uint8Array; remap: ((t: number) => number) | null } = null;
+let st: null | { win: SourceWindow; ctx: OffscreenCanvasRenderingContext2D; canvas: OffscreenCanvas; rc: ReturnType<typeof buildRenderCtx>; fps: number; mask: Uint8Array; remap: ((t: number) => number) | null; i420: boolean; W: number; H: number } = null;
 const post = (m: unknown, t?: Transferable[]) => (self as unknown as Worker).postMessage(m, t || []);
 
 // picture requests to the main thread
@@ -43,7 +44,7 @@ self.onmessage = async (e: MessageEvent<Init | Render | Bitmap | { type: 'close'
       const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
       // photos are already resampled once with the best filter; per-frame bilinear + mipmaps is sharp and twice as fast
       ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium';
-      st = { win, ctx, canvas, rc, fps: m.fps, mask: m.mask, remap: comp.remap.identity ? null : (t) => comp.remap.outToSrc(t) };
+      st = { win, ctx, canvas, rc, fps: m.fps, mask: m.mask, remap: comp.remap.identity ? null : (t) => comp.remap.outToSrc(t), i420: m.output === 'i420', W: m.W, H: m.H };
       post({ type: 'ready' });
     } else if (m.type === 'render' && st) {
       const s = st;
@@ -54,8 +55,14 @@ self.onmessage = async (e: MessageEvent<Init | Render | Bitmap | { type: 'close'
         const p = s.win.ensure(time);
         if (p) await p;
         renderTimelineFrame(s.ctx, time, s.rc);
-        const frame = new VideoFrame(s.canvas, { timestamp: Math.round((i * 1_000_000) / s.fps), duration: dur });
-        post({ type: 'frame', i, frame }, [frame as unknown as Transferable]);
+        if (s.i420) {
+          // ready-to-encode YUV for FFmpeg (zero-copy hand-over)
+          const yuv = rgbaToI420(s.ctx.getImageData(0, 0, s.W, s.H).data, s.W, s.H);
+          post({ type: 'frame', i, frame: yuv }, [yuv.buffer]);
+        } else {
+          const frame = new VideoFrame(s.canvas, { timestamp: Math.round((i * 1_000_000) / s.fps), duration: dur });
+          post({ type: 'frame', i, frame }, [frame as unknown as Transferable]);
+        }
       }
       post({ type: 'done', chunk: m.chunk });
     } else if (m.type === 'close') {

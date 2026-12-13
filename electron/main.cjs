@@ -245,6 +245,13 @@ ipcMain.handle('native-selftest', async () => {
   return { ok: !!okOne, results, cpus: os.cpus().length, cpu: (os.cpus()[0] || {}).model || '' };
 });
 
+// ─── FFmpeg export engine (fast, every frame, uses the PC's video engine) ───
+require('./ffexport.cjs').register({
+  ffmpegPath,
+  exportDirOf: () => exportDir || defaultExportDir(),
+  log: (m) => { try { console.log(m); } catch { /* ignore */ } },
+});
+
 // ─── Media conversion (any image/video format → JPG / MP4) ───────
 ipcMain.handle('convert-available', () => { try { return fs.existsSync(ffmpegPath()); } catch { return false; } });
 ipcMain.handle('convert-media', async (_event, { name, data, kind }) => {

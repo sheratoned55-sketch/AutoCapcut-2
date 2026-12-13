@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.6.0
+
+**New export engine (desktop app): FFmpeg, all CPU cores + the graphics chip**
+- Exports in the desktop app now go through FFmpeg (bundled): frames are drawn in parallel on the CPU cores, turned into raw video and handed to FFmpeg, which encodes them with the PC's own video engine — **Intel Quick Sync** (Intel graphics, e.g. i5/i7 laptops), **NVIDIA NVENC** or **AMD AMF** — or with **x264 on all CPU cores** when there is no working graphics encoder. Each encoder is test-encoded first; if one fails during an export, the next one takes over automatically.
+- FFmpeg writes every frame it is given at a constant frame rate — no dropped frames, no 12 fps files.
+- Uses the whole PC: up to 6 drawing cores (was 4) plus the encoder on its own threads. Measured on a 4-core cloud PC **without** a graphics chip: a 30-minute 1080p30 documentary edit renders at a steady 29 frames/s ≈ 31 minutes (real time); 40 s takes 36 s. With Quick Sync / NVENC the encoder no longer competes with drawing, so it is faster still.
+- Smaller files at the same quality (x264 CRF 20 with a bitrate cap; ≈ 12 Mbps for 1080p), AAC 192k audio, web-optimised (fast start). No tool names inside the file.
+- Photos are now always prepared on the CPU, avoiding a slow per-frame copy back from the graphics chip on Windows.
+- The progress window updates without re-drawing the whole editor (less work on the main thread); it shows frames, speed, encoder and time left (hours for long videos).
+- The browser version keeps the previous engine (WebCodecs); the desktop app falls back to it automatically if FFmpeg cannot run.
+
 ## 2.5.2
 
 **Smooth exports — every frame, steady frame rate**
