@@ -158,8 +158,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.5.1 (latest)
+          name: AutoCapcut for Windows v2.5.2 (latest)
           body: |
+            **v2.5.2 — smooth exports (every frame, steady 30/60 fps), faster on Windows, and a real documentary rhythm.** Some graphics-chip encoders (Intel Quick Sync via Windows) silently drop frames on detailed scenes — that made exports play at 12 fps and look laggy. Now the encoder must return every frame in a start test and is watched during the export; if it drops frames, the export restarts with the software encoder automatically and Auto remembers it (Export tab → Encoder: Auto / Graphics chip / Software). Frames are drawn on the CPU in parallel workers (no slow copies back from the graphics chip), each photo is decoded once and shared, projects with video clips are multi-core too, and the encoder is chosen by a quick speed test. Edits now follow documentary grammar: straight cuts within a sentence, dissolves where the narrator pauses, dips to black at chapters, and camera moves mixed without a repeating pattern.
+
             **v2.5.1 — export about 4× faster, same high quality.** Frames are drawn on several CPU cores at once, each photo is loaded once with its colour grade built in (no per-frame filters), only the photos near the current frame are kept in memory (long videos no longer need gigabytes), and the graphics chip's H.264 encoder (Intel Quick Sync / AMD / NVIDIA) is used when your PC has one — tested first, with automatic fallback. The progress bar shows frames per second and time left; the log shows the export speed.
 
             **v2.5.0 — professional documentary editing: 345 styles, 159 templates with 16 looks × 16 animations, auto-detected moments, your own templates & styles, delete + replace anything, faster and sharper.**
@@ -207,9 +209,9 @@ jobs:
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.5.1`** in the status bar.
+            **How to know you have this build:** the app shows **`v2.5.2`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.5.1.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.5.1.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-2.5.2.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-2.5.2.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false

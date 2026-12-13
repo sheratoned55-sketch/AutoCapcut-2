@@ -8,8 +8,8 @@ import { transcribeNative, nativeAvailable } from './lib/native';
 import { parseMediaName, naturalSort, buildTimeline } from './lib/matching';
 import { exportCapCutDraft, exportSrtCsv, importTemplateFromFolder, simulateExportWithMockTemplate, ValidationReport } from './lib/export';
 import { exportVideo as renderVideoToMp4, DrawSource, CancelSignal, frameDims } from './lib/render';
-import { SourceWindow } from './lib/exportsources';
-import { FramePool, canRenderInParallel, workerCount } from './lib/exportpool';
+import { SourceWindow, SharedDecoder } from './lib/exportsources';
+import { FramePool, canRenderInParallel, workerCount, mainThreadMask } from './lib/exportpool';
 import { catalogFor } from './lib/animations';
 import { composeProject, buildRenderCtx, templatePhotoIds, findMedia } from './lib/compose';
 import { AudioMixer, computeSilenceCuts, decodeToRate, duckEnvelope, DEFAULT_AUDIO_MIX } from './lib/audiomix';
@@ -83,6 +83,7 @@ interface StoreContextValue {
   setTransitionDuration: (transId: string, duration: number) => Promise<void>;
   // ─── Video export (lifted so it survives tab switches) ───
   videoExportState: VideoExportState | null;
+  lastExportStats: { at: number; text: string; fps: number; encoder: string } | null;
   startVideoExport: (settings: VideoExportSettings) => Promise<void>;
   cancelVideoExport: () => void;
   /** Desktop app: chosen export folder + last saved file + helpers. */
@@ -191,6 +192,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const appSettingsRef = useRef<AppSettings | null>(null);
   appSettingsRef.current = settings;
   const [videoExportState, setVideoExportState] = useState<VideoExportState | null>(null);
+  const [lastExportStats, setLastExportStats] = useState<{ at: number; text: string; fps: number; encoder: string } | null>(null);
   const exportCancelRef = useRef<CancelSignal>({ cancelled: false });
   const nativeBridge = (typeof window !== 'undefined' ? (window as any).autocapcut : null) || null;
   const nativeExport = !!(nativeBridge && nativeBridge.getExportDir);
@@ -1245,6 +1247,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     onProgress: (f: number, m: string) => void,
     signal: CancelSignal,
     nativeSink?: { write: (chunk: Uint8Array, position: number) => Promise<unknown> },
+    forceSoftware = false,
   ): Promise<Blob | null> => {
     if (!currentProject) throw new Error('No project open');
     const project = currentProject;
@@ -1313,9 +1316,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const duckEnv = duckEnvelope(project.transcript || [], comp.remap, mix.duckStrength, mix.duck && !!music);
     if (!comp.remap.identity) addLog(`Silence remover: ${(project.audioDuration - comp.remap.outDuration).toFixed(1)}s of pauses cut.`);
 
-    // Pictures for frames drawn on this thread (projects with video clips, or no workers).
+    // Pictures for frames drawn on this thread (frames showing a video clip, or no workers).
     const win = new SourceWindow(project, blobs, outW, outH, comp.hooks.filterFor);
+    const decoder = new SharedDecoder(project, blobs, outW, outH, comp.hooks.filterFor);
     let pool: FramePool | null = null;
+    const appS = appSettingsRef.current;
+    const encoderPref = forceSoftware || appS?.hwEncoderDropsFrames && (appS?.exportEncoder || 'auto') === 'auto' ? 'software' : (appS?.exportEncoder || 'auto');
     const presets = appSettingsRef.current?.captionPresets || [];
     try {
       const blob = await renderVideoToMp4({
@@ -1326,14 +1332,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           return rc;
         },
         beforeFrame: (t) => win.ensure(t),
-        // Image-only projects: draw frames on several CPU cores at once.
+        // Draw frames on several CPU cores at once (frames showing a video clip are drawn here).
         frameSourceFactory: canRenderInParallel(project) ? async (totalFrames, W, H, fps) => {
           const n = workerCount();
           try {
             onProgress(0.13, `Starting ${n} render workers…`);
+            const mask = mainThreadMask(project, totalFrames, fps, (t) => (comp.remap.identity ? t : comp.remap.outToSrc(t)));
             pool = new FramePool(totalFrames, W * H > 2_100_000 ? 4 : 8);
-            await pool.start(n, { project, presets, blobs, W, H, fps });
-            addLog(`Export: drawing frames on ${n} CPU core${n > 1 ? 's' : ''} in parallel.`);
+            await pool.start(n, { project, presets, decoder, W, H, fps, mask });
+            const onMain = mask.reduce((a, b) => a + b, 0);
+            addLog(`Export: drawing frames on ${n} CPU core${n > 1 ? 's' : ''} in parallel${onMain ? ` (${Math.round((onMain / totalFrames) * 100)}% of frames show a video clip and are drawn on the main thread)` : ''}.`);
             return pool;
           } catch (e: any) {
             addLog(`Parallel export not available (${e?.message || e}) — using one core.`, 'warn');
@@ -1341,7 +1349,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             return null;
           }
         } : undefined,
-        onStats: (st) => addLog(`Export speed: ${st.fps.toFixed(0)} frames/s · ${st.frames} frames in ${st.seconds.toFixed(0)} s · ${st.parallel ? 'multi-core' : 'single-core'} drawing · ${st.encoder} H.264 encoder.`),
+        encoderPref,
+        encoderReason: forceSoftware || appS?.hwEncoderDropsFrames ? "your graphics chip's encoder dropped frames, so every frame now goes through the software encoder" : undefined,
+        onStats: (st) => {
+          const msg = `${st.fps.toFixed(0)} frames/s · ${st.frames} frames in ${Math.floor(st.seconds / 60)} min ${Math.round(st.seconds % 60)} s · ${st.parallel ? `${workerCount()} CPU cores drawing` : '1 core drawing'} · ${st.encoder} H.264 encoder (${st.note}) · ${st.outFrames}/${st.frames} frames written`;
+          addLog(`Export speed: ${msg}`);
+          setLastExportStats({ at: Date.now(), text: msg, fps: st.fps, encoder: st.encoder });
+        },
         remap: comp.remap,
         mixerFactory: (audioBuffer || music) ? (sampleRate, channels) => new AudioMixer({
           voice: audioBuffer, sampleRate, channels, mix, remap: comp.remap, music, duckEnv, sfx: comp.sfx,
@@ -1363,6 +1377,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       tempUrls.forEach((u) => URL.revokeObjectURL(u));
       win.close();
+      decoder.close();
       (pool as FramePool | null)?.dispose();
     }
   }, [currentProject, collectMediaBlobs, resolveAllAudioBlobs, addLog]);
@@ -1401,12 +1416,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ? 'Your disk is full — free space or pick another drive (Save to → Change…), then export again.'
       : m;
     try {
-      const blob = await exportVideo(
-        settings,
-        (f, m) => setVideoExportState({ active: true, progress: f, message: prefix + m }),
-        exportCancelRef.current,
-        sink,
-      );
+      let blob: Blob | null;
+      try {
+        blob = await exportVideo(settings, (f, m) => setVideoExportState({ active: true, progress: f, message: prefix + m }), exportCancelRef.current, sink);
+      } catch (e: any) {
+        if (!/^ENCODER_DROPPED_FRAMES/.test(e?.message || '')) throw e;
+        // The graphics chip's encoder skipped frames (stuttering video). Start
+        // again with the software encoder and remember this for next time.
+        addLog(`${e.message.replace('ENCODER_DROPPED_FRAMES: ', '')} — exporting again with the software encoder (every frame kept). Future exports use it automatically.`, 'warn');
+        {
+          const next = { ...(appSettingsRef.current || { draftsRootPath: '', username: '' }), hwEncoderDropsFrames: true };
+          await setSetting('appSettings', next); appSettingsRef.current = next; setSettings(next);
+        }
+        if (sink) {
+          try { await nativeBridge.exportStreamAbort(); } catch { /* ignore */ }
+          savePath = await nativeBridge.exportStreamOpen(filename);
+        }
+        setVideoExportState({ active: true, progress: 0, message: prefix + 'Restarting with the software encoder…' });
+        blob = await exportVideo(settings, (f, m) => setVideoExportState({ active: true, progress: f, message: prefix + m }), exportCancelRef.current, sink, true);
+      }
 
       if (sink) {
         savePath = (await nativeBridge.exportStreamClose()) || savePath;
@@ -2129,6 +2157,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     clearAllTransitions,
     setTransitionDuration,
     videoExportState,
+    lastExportStats,
     startVideoExport,
     cancelVideoExport,
     nativeExport,

@@ -261,9 +261,13 @@ export interface VideoExportInput {
   /** called before a frame is drawn on this thread (load images it needs); may return a promise */
   beforeFrame?: (time: number) => Promise<void> | undefined;
   /** frames drawn elsewhere (parallel render workers), delivered in order; null = draw here */
-  frameSourceFactory?: (totalFrames: number, W: number, H: number, fps: number) => Promise<{ next: (i: number) => Promise<any> } | null>;
+  frameSourceFactory?: (totalFrames: number, W: number, H: number, fps: number) => Promise<{ next: (i: number) => Promise<any | null> } | null>;
   /** export speed report */
-  onStats?: (s: { frames: number; seconds: number; fps: number; encoder: string; parallel: boolean }) => void;
+  onStats?: (s: { frames: number; seconds: number; fps: number; encoder: string; parallel: boolean; note: string; outFrames: number }) => void;
+  /** encoder choice: auto (measured), hardware, software */
+  encoderPref?: EncoderPref;
+  /** why software was forced (shown in the speed report) */
+  encoderReason?: string;
 }
 
 export function webCodecsAvailable(): boolean {
@@ -271,51 +275,92 @@ export function webCodecsAvailable(): boolean {
     && typeof (globalThis as any).VideoFrame === 'function';
 }
 
-/**
- * H.264 profile + whether the graphics chip's encoder can do it. The hardware
- * encoder (Intel Quick Sync / AMD / NVIDIA) is many times faster and leaves the
- * CPU free for drawing frames; the software encoder is the fallback.
- */
-async function pickAvcCodec(width: number, height: number, fps: number, bitrate: number): Promise<{ codec: string; hw: boolean }> {
+export type EncoderPref = 'auto' | 'hardware' | 'software';
+
+const AVC_CANDIDATES = ['avc1.640034', 'avc1.640033', 'avc1.640032', 'avc1.64002a', 'avc1.640028', 'avc1.4d0028', 'avc1.42001f'];
+
+async function supportedCodec(width: number, height: number, fps: number, bitrate: number, hw: boolean): Promise<string | null> {
   const VE: any = (globalThis as any).VideoEncoder;
-  const candidates = [
-    'avc1.640034', 'avc1.640033', 'avc1.640032', 'avc1.64002a',
-    'avc1.640028', 'avc1.4d0028', 'avc1.42001f',
-  ];
-  for (const hw of [true, false]) {
-    for (const codec of candidates) {
-      try {
-        const support = await VE.isConfigSupported({ codec, width, height, bitrate, framerate: fps, ...(hw ? { hardwareAcceleration: 'prefer-hardware' } : {}) });
-        if (!support?.supported) continue;
-        // A driver can claim support and still fail: prove it with a tiny test encode.
-        if (hw && !(await probeEncode(codec, width, height, fps, bitrate))) break;
-        return { codec, hw };
-      } catch { /* try next */ }
-    }
+  for (const codec of AVC_CANDIDATES) {
+    try {
+      const support = await VE.isConfigSupported({ codec, width, height, bitrate, framerate: fps, bitrateMode: 'variable', ...(hw ? { hardwareAcceleration: 'prefer-hardware' } : {}) });
+      if (support?.supported) return codec;
+    } catch { /* try next */ }
   }
-  return { codec: 'avc1.42001f', hw: false }; // baseline fallback
+  return null;
 }
 
-/** Encode 3 frames with the hardware encoder; true when it produced output without errors. */
-async function probeEncode(codec: string, width: number, height: number, fps: number, bitrate: number): Promise<boolean> {
+/** Photo-like test frames with film-grain noise — hard enough to reveal an encoder that drops frames. */
+let testFrames: ImageBitmap[] | null = null;
+async function makeTestFrames(width: number, height: number, n: number): Promise<ImageBitmap[]> {
+  if (testFrames && testFrames.length >= n && testFrames[0].width === width && testFrames[0].height === height) return testFrames;
+  testFrames?.forEach((b) => b.close());
+  const cv = new OffscreenCanvas(width, height);
+  const g = cv.getContext('2d', { willReadFrequently: true })!;
+  const noise = g.createImageData(256, 256);
+  for (let i = 0; i < noise.data.length; i += 4) { const v = Math.random() * 255; noise.data[i] = noise.data[i + 1] = noise.data[i + 2] = v; noise.data[i + 3] = 70; }
+  const tile = new OffscreenCanvas(256, 256); tile.getContext('2d')!.putImageData(noise, 0, 0);
+  const out: ImageBitmap[] = [];
+  for (let f = 0; f < Math.min(n, 12); f++) {
+    for (let k = 0; k < 160; k++) { g.fillStyle = `hsl(${(k * 37 + f * 11) % 360},55%,${25 + (k % 50)}%)`; g.fillRect(((k * 151 + f * 9) % width), ((k * 89 + f * 5) % height), width / 7, height / 6); }
+    for (let y = -(f * 13) % 256; y < height; y += 256) for (let x = -(f * 29) % 256; x < width; x += 256) g.drawImage(tile, x, y);
+    out.push(await createImageBitmap(cv));
+  }
+  testFrames = out;
+  return out;
+}
+
+/**
+ * Encode `n` test frames as fast as they can be fed. Returns frames/second,
+ * or 0 when the encoder failed or returned fewer frames than it was given
+ * (= it drops frames, which makes the video stutter).
+ */
+async function timeEncoder(codec: string, hw: boolean, width: number, height: number, fps: number, bitrate: number, n: number): Promise<number> {
   const VE: any = (globalThis as any).VideoEncoder;
   const VF: any = (globalThis as any).VideoFrame;
-  if (typeof OffscreenCanvas === 'undefined') return true;
-  let ok = false, failed = false;
+  if (typeof OffscreenCanvas === 'undefined') return 1;
+  let outs = 0, failed = false;
   try {
-    const enc = new VE({ output: () => { ok = true; }, error: () => { failed = true; } });
-    enc.configure({ codec, width, height, bitrate, framerate: fps, hardwareAcceleration: 'prefer-hardware' });
-    const cv = new OffscreenCanvas(width, height);
-    const g = cv.getContext('2d')!;
-    for (let i = 0; i < 3; i++) {
-      g.fillStyle = `hsl(${i * 90},60%,50%)`; g.fillRect(0, 0, width, height);
-      const f = new VF(cv, { timestamp: i * 33333, duration: 33333 });
-      enc.encode(f, { keyFrame: i === 0 }); f.close();
+    const frames = await makeTestFrames(width, height, n);
+    const enc = new VE({ output: () => { outs++; }, error: () => { failed = true; } });
+    enc.configure({ codec, width, height, bitrate, framerate: fps, latencyMode: 'quality', bitrateMode: 'variable', ...(hw ? { hardwareAcceleration: 'prefer-hardware' } : {}) });
+    const t0 = performance.now();
+    for (let i = 0; i < n && !failed; i++) {
+      const f = new VF(frames[i % frames.length], { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+      enc.encode(f, { keyFrame: i % (fps * 2) === 0 }); f.close();
+      while (enc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r));
     }
-    await Promise.race([enc.flush(), new Promise((r) => setTimeout(r, 4000))]);
+    await Promise.race([enc.flush(), new Promise((r) => setTimeout(r, 8000))]);
+    const secs = (performance.now() - t0) / 1000;
     try { enc.close(); } catch { /* closed */ }
-  } catch { return false; }
-  return ok && !failed;
+    if (failed || outs < n) return 0;
+    return n / Math.max(0.001, secs);
+  } catch { return 0; }
+}
+
+/**
+ * Pick the H.264 encoder. The graphics chip's encoder (Intel Quick Sync /
+ * AMD / NVIDIA) is used only when it proves it returns EVERY frame (some
+ * drivers silently drop frames on detailed scenes → stuttering video) and —
+ * for longer exports — is not slower than the software encoder on this PC.
+ */
+async function pickAvcCodec(width: number, height: number, fps: number, bitrate: number, pref: EncoderPref, longJob: boolean, softwareReason?: string): Promise<{ codec: string; hw: boolean; note: string }> {
+  const sw = await supportedCodec(width, height, fps, bitrate, false);
+  if (pref !== 'software') {
+    const hwCodec = await supportedCodec(width, height, fps, bitrate, true);
+    if (hwCodec) {
+      const hwFps = await timeEncoder(hwCodec, true, width, height, fps, bitrate, 60);
+      if (hwFps > 0) {
+        if (pref === 'hardware' || !sw || !longJob) return { codec: hwCodec, hw: true, note: `hardware ${hwFps.toFixed(0)} fps in test` };
+        const swFps = await timeEncoder(sw, false, width, height, fps, bitrate, 45);
+        // the hardware encoder also leaves the CPU free for drawing, so it wins close calls
+        if (hwFps >= swFps * 0.8) return { codec: hwCodec, hw: true, note: `hardware ${hwFps.toFixed(0)} fps vs software ${swFps.toFixed(0)} fps in test` };
+        return { codec: sw, hw: false, note: `software ${swFps.toFixed(0)} fps beat hardware ${hwFps.toFixed(0)} fps in test` };
+      }
+      if (sw) return { codec: sw, hw: false, note: 'hardware encoder dropped test frames — using software' };
+    }
+  }
+  return { codec: sw || 'avc1.42001f', hw: false, note: pref === 'software' ? (softwareReason || 'chosen in settings') : 'no hardware encoder on this PC' };
 }
 
 function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
@@ -414,20 +459,24 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
   const VideoFrameCtor: any = (globalThis as any).VideoFrame;
   // 60 fps needs ~1.5× the bits of 30 fps for the same per-frame quality
   const bitrate = Math.round(res.bitrate * (fps > 30 ? 1.5 : 1));
-  const picked = await pickAvcCodec(W, H, fps, bitrate);
+  report(0.14, 'Choosing the fastest encoder that keeps every frame…');
+  const picked = await pickAvcCodec(W, H, fps, bitrate, input.encoderPref || 'auto', totalFrames > 900, input.encoderReason);
   const codec = picked.codec;
 
   let encoderError: any = null;
+  let outFrames = 0;
   const videoEncoder = new VideoEncoderCtor({
-    output: (chunk: any, meta: any) => muxer.addVideoChunk(chunk, meta),
+    output: (chunk: any, meta: any) => { outFrames++; muxer.addVideoChunk(chunk, meta); },
     error: (e: any) => { encoderError = e; },
   });
   let hwUsed = picked.hw;
+  // variable bitrate: detailed scenes get more bits instead of dropped frames
+  const vcfg = { codec, width: W, height: H, bitrate, framerate: fps, latencyMode: 'quality', bitrateMode: 'variable' };
   try {
-    videoEncoder.configure({ codec, width: W, height: H, bitrate, framerate: fps, latencyMode: 'quality', ...(picked.hw ? { hardwareAcceleration: 'prefer-hardware' } : {}) });
+    videoEncoder.configure({ ...vcfg, ...(picked.hw ? { hardwareAcceleration: 'prefer-hardware' } : {}) });
   } catch {
     hwUsed = false;
-    videoEncoder.configure({ codec, width: W, height: H, bitrate, framerate: fps, latencyMode: 'quality' });
+    videoEncoder.configure(vcfg);
   }
 
   const frameSource = input.frameSourceFactory ? await input.frameSourceFactory(totalFrames, W, H, fps) : null;
@@ -448,9 +497,8 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
 
     let frame: any;
     const r0 = performance.now();
-    if (frameSource) {
-      frame = await frameSource.next(i);
-    } else {
+    if (frameSource) frame = await frameSource.next(i); // null → a video is on screen: draw it here
+    if (!frame) {
       const time = remap ? remap.outToSrc(i / fps) : i / fps;
       // Seek the current clip's video (if any) so it shows the right frame.
       const cur = clipAt(clips, time);
@@ -472,6 +520,10 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
     // Keyframe every 2s for good seeking without bloating size.
     videoEncoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
     frame.close();
+    // Frame-drop watchdog: every frame given to the encoder must come out.
+    if (i % 120 === 119 && hwUsed && i + 1 - outFrames - videoEncoder.encodeQueueSize > 40) {
+      throw new Error(`ENCODER_DROPPED_FRAMES: ${i + 1 - outFrames - videoEncoder.encodeQueueSize} frames lost by the hardware encoder`);
+    }
     stats.encode += performance.now() - r1;
 
     // Backpressure: let the encoder drain if its queue grows too deep.
@@ -499,9 +551,13 @@ export async function exportVideo(input: VideoExportInput): Promise<Blob | null>
     }
   }
   { const f0 = performance.now(); await videoEncoder.flush(); stats.drain += performance.now() - f0; }
+  if (outFrames < totalFrames) {
+    if (hwUsed) throw new Error(`ENCODER_DROPPED_FRAMES: ${totalFrames - outFrames} of ${totalFrames} frames lost by the hardware encoder`);
+    console.warn(`[export] encoder returned ${outFrames}/${totalFrames} frames`);
+  }
   const secs = (performance.now() - stats.t0) / 1000;
   console.info('[export-stats]', JSON.stringify({ frames: totalFrames, W, H, codec, hw: hwUsed, parallel: !!frameSource, ms: Math.round(secs * 1000), render: Math.round(stats.render), encodeCall: Math.round(stats.encode), drain: Math.round(stats.drain), seek: Math.round(stats.seek) }));
-  input.onStats?.({ frames: totalFrames, seconds: secs, fps: totalFrames / Math.max(0.001, secs), encoder: hwUsed ? 'hardware' : 'software', parallel: !!frameSource });
+  input.onStats?.({ frames: totalFrames, seconds: secs, fps: totalFrames / Math.max(0.001, secs), encoder: hwUsed ? 'hardware' : 'software', parallel: !!frameSource, note: picked.note, outFrames });
   if (streaming) await Promise.all(pendingWrites.splice(0));
   report(0.85, 'Video track done');
 

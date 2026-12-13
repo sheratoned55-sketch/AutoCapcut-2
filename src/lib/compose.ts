@@ -1,7 +1,7 @@
 // Builds the v2 render hooks (auto motion, punch-ins, grade, grain, vignette,
 // templates, captions) + the SFX event list from a project. Both the live
 // monitor and the MP4 exporter call this, so preview == export.
-import { CaptionStyleDef, Clip, ClipTransition, MediaItem, Project, TemplateInstance } from '../types';
+import { CaptionStyleDef, Clip, ClipTransition, MediaItem, MotionStyleId, Project, TemplateInstance } from '../types';
 import { TimelineRenderCtx, DrawSource } from './render';
 import { motionTransform, DEFAULT_AUTO_ANIM, DEFAULT_GRADE, drawGrain, drawGradeTints, drawVignette, gradeFilter, kenBurnsPlan, kenBurnsTransform, meanLuminance, punchScale } from './fx';
 import { buildCaptionLines, CapLine, drawCaptions, resolveCaptionStyle } from './captions';
@@ -29,6 +29,34 @@ const AUTO_SETS: Record<string, string[]> = {
 };
 const KIND_TO_ID: Record<string, string> = { crossfade: 'dissolve', 'zoom-cut': 'zoom-cut', 'film-burn': 'film-burn', slide: 'slide-left' };
 
+/** Small deterministic hash → 0..1 (same project gives the same edit every time). */
+function h01(...parts: (string | number)[]): number {
+  let h = 2166136261;
+  for (const ch of parts.join('|')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return ((h >>> 0) % 100000) / 100000;
+}
+
+/** Transitions that suit a calm documentary edit. */
+const SOFT = new Set(['dissolve', 'fade-black', 'fade-white', 'film-burn', 'light-leak', 'wipe-left', 'flash-black', 'flash-white']);
+
+export function transitionPacing(project: Project): 'documentary' | 'every-cut' {
+  const aa = { ...DEFAULT_AUTO_ANIM, ...(project.autoAnimation || {}) };
+  if (aa.pacing) return aa.pacing;
+  const set = aa.transitionSet?.length ? aa.transitionSet : AUTO_SETS[aa.style || 'documentary'] || ['dissolve'];
+  return aa.transition === 'auto' && set.every((t) => SOFT.has(t)) ? 'documentary' : 'every-cut';
+}
+
+/** Silence (seconds) in the narration around time t (gap between the last word before and the first word after). */
+function pauseAt(words: { start: number; end: number }[], t: number): number | null {
+  if (!words.length) return null;
+  let lo = 0, hi = words.length - 1, idx = words.length;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (words[mid].start >= t - 0.3) { idx = mid; hi = mid - 1; } else lo = mid + 1; }
+  const next = words[idx];
+  const prev = idx > 0 ? words[idx - 1] : null;
+  if (!next || !prev) return 1.5;
+  return Math.max(0, next.start - prev.end);
+}
+
 export function effectiveTransitions(project: Project): Record<string, ClipTransition> {
   const user = project.transitions || {};
   const aa = { ...DEFAULT_AUTO_ANIM, ...(project.autoAnimation || {}) };
@@ -38,13 +66,37 @@ export function effectiveTransitions(project: Project): Record<string, ClipTrans
     ? (aa.transitionSet?.length ? aa.transitionSet : AUTO_SETS[aa.style || 'documentary'] || ['dissolve'])
     : [KIND_TO_ID[aa.transition] || 'dissolve'];
   const clips = project.clips;
-  let k = 0;
+  const pacing = transitionPacing(project);
+  const words = [...(project.transcript || [])].sort((a, b) => a.start - b.start);
+  const chapters = (project.templateInstances || []).filter((t) => /chapter/.test(t.templateId)).map((t) => t.start);
+  const soft = set.filter((t) => t !== 'fade-black');
+  let last = '';
+  const pick = (pool: string[], i: number) => {
+    const opts = pool.length > 1 ? pool.filter((t) => t !== last) : pool;
+    return opts[Math.floor(h01(project.id || 'p', i) * opts.length) % opts.length];
+  };
   for (let i = 1; i < clips.length; i++) {
-    const c = clips[i];
+    const c = clips[i], prev = clips[i - 1];
     if (out[c.media.id]) continue;
-    if (c.media.id === clips[i - 1].media.id) continue; // same image extended — no transition
-    const id = set[k++ % set.length];
-    const d = Math.min(aa.transitionDuration || transitionDefaultDuration(id), c.duration * 0.45, clips[i - 1].duration * 0.45);
+    if (c.media.id === prev.media.id) continue; // same image extended — no transition
+    let id: string | null;
+    let dur = aa.transitionDuration;
+    if (pacing === 'documentary') {
+      // documentary grammar: cut inside a sentence, dissolve on a pause, dip to black at a chapter
+      const newSentence = c.segmentIndex !== prev.segmentIndex;
+      const pause = pauseAt(words, c.start);
+      const chapter = chapters.some((t) => Math.abs(t - c.start) < 1.2);
+      if (newSentence && (chapter || (pause !== null && pause >= 1.2))) { id = 'fade-black'; dur = Math.max(dur || 0, 0.7); }
+      else if (newSentence && (pause === null || pause >= 0.35)) {
+        // mostly a plain dissolve; the style's own flavour (film burn, light leak…) now and then
+        const flavour = soft.filter((t) => t !== 'dissolve');
+        id = !flavour.length || h01(project.id || 'p', 'soft', i) < 0.6 ? 'dissolve' : pick(flavour, i);
+      }
+      else id = null; // straight cut
+    } else id = pick(set, i);
+    if (!id) continue;
+    last = id;
+    const d = Math.min(dur || transitionDefaultDuration(id), c.duration * 0.45, prev.duration * 0.45);
     if (d > 0.08) out[c.media.id] = { transId: id, duration: d };
   }
   return out;
@@ -86,14 +138,33 @@ export function composeProject(project: Project, captionPresets: CaptionStyleDef
     const ms = aa.motionStyle || 'documentary';
     const set = (aa.motionSet || []).filter(Boolean);
     if (set.length > 1) {
-      // a style's 10 moves, image by image (an extended image keeps its move)
+      // The style's moves, mixed image by image without a visible pattern: no
+      // move repeats within the last three images, tall pictures prefer tilts,
+      // wide ones pans, and each image moves at its own slightly different
+      // strength (an extended image keeps its move).
       const moveOf: number[] = [];
+      const chosen: { m: MotionStyleId; amt: number }[] = [];
+      const TALL: MotionStyleId[] = ['tilt-up', 'tilt-down', 'slow-reveal', 'float-up'];
+      const WIDE: MotionStyleId[] = ['slideshow', 'parallax', 'diagonal-drift', 'documentary'];
       let k = -1;
-      clips.forEach((c, i) => { if (i === 0 || c.media.id !== clips[i - 1].media.id) k++; moveOf.push(k); });
+      clips.forEach((c, i) => {
+        if (i === 0 || c.media.id !== clips[i - 1].media.id) {
+          k++;
+          const recent = chosen.slice(-3).map((x) => x.m);
+          let pool = set.filter((m) => !recent.includes(m));
+          const w = c.media.width || 0, hgt = c.media.height || 0;
+          const pref = w && hgt ? (hgt > w * 1.1 ? TALL : w > hgt * 1.9 ? WIDE : null) : null;
+          if (pref) { const p2 = pool.filter((m) => pref.includes(m)); if (p2.length) pool = p2; }
+          if (!pool.length) pool = set;
+          const m = pool[Math.floor(h01(project.id || 'p', 'move', k) * pool.length) % pool.length];
+          chosen.push({ m, amt: aa.kenBurnsAmount * (0.8 + 0.4 * h01(project.id || 'p', 'amt', k)) });
+        }
+        moveOf.push(k);
+      });
       hooks.motion = (c, idx, localT) => {
-        const m = set[(moveOf[idx] ?? idx) % set.length];
-        return m === 'documentary' ? kenBurnsTransform(plan[idx] ?? 0, localT, c.duration, aa.kenBurnsAmount)
-          : motionTransform(m, plan[idx] ?? 0, idx, localT, c.duration, aa.kenBurnsAmount);
+        const ch = chosen[moveOf[idx] ?? 0] || { m: set[0], amt: aa.kenBurnsAmount };
+        return ch.m === 'documentary' ? kenBurnsTransform(plan[idx] ?? 0, localT, c.duration, ch.amt)
+          : motionTransform(ch.m, plan[idx] ?? 0, idx, localT, c.duration, ch.amt);
       };
     } else hooks.motion = ms === 'documentary'
       ? (c, idx, localT) => kenBurnsTransform(plan[idx] ?? 0, localT, c.duration, aa.kenBurnsAmount)

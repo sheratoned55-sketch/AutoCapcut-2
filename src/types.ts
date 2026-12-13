@@ -329,8 +329,15 @@ export interface AutoAnimationSettings {
   pack?: string;
   /** transitions cycled when transition === 'auto' (set by a video template style) */
   transitionSet?: string[];
-  /** camera moves cycled image by image (10 per video style); empty = motionStyle only */
+  /** camera moves for the images (10 per video style), mixed without a visible pattern; empty = motionStyle only */
   motionSet?: MotionStyleId[];
+  /**
+   * When transitions happen. 'documentary': straight cuts, a soft dissolve where
+   * the narrator pauses between sentences, a dip to black at a new chapter or a
+   * long pause. 'every-cut': a transition on every image change.
+   * Empty = chosen from the style's transitions.
+   */
+  pacing?: 'documentary' | 'every-cut';
 }
 
 export type MotionStyleId = 'documentary' | 'storytelling' | 'cinematic' | 'viral' | 'handheld' | 'slideshow' | 'news' | 'dreamy' | 'trailer' | 'explainer'
@@ -513,4 +520,8 @@ export interface AppSettings {
   uiLang?: 'en' | 'ur';
   /** templates the user combined and saved (Template tab → My templates) */
   myTemplates?: MyTemplate[];
+  /** H.264 encoder for export: auto (measured on this PC), hardware (graphics chip), software */
+  exportEncoder?: 'auto' | 'hardware' | 'software';
+  /** set when the hardware encoder dropped frames once; auto then uses software */
+  hwEncoderDropsFrames?: boolean;
 }

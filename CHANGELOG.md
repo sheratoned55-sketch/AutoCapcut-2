@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.5.2
+
+**Smooth exports — every frame, steady frame rate**
+- Some graphics-chip encoders (e.g. Intel Quick Sync through Windows Media Foundation) silently drop frames on detailed scenes (film grain, busy photos), so exports played at ~12 fps and looked laggy. The encoder now runs in variable-bitrate mode, must return 60 of 60 frames in a start test, and is watched during the export (frames in vs frames out). If it drops frames, the export restarts automatically with the software encoder and Auto remembers that for next time.
+- Export tab → **Encoder**: Auto (fastest that keeps every frame) / Graphics chip / Software, plus "Try hardware again". Verified: exported files have exactly duration × fps frames and no timing gaps.
+
+**Faster on Windows**
+- Render workers draw on the CPU (no slow per-frame copy back from the graphics chip); each worker uses its own core.
+- Each photo is decoded, resized and colour-graded once on the main thread and shared with all workers (was: every worker decoded every photo again).
+- Projects with video clips are multi-core too: only frames that show a video are drawn on the main thread.
+- For longer exports the hardware and software encoders are timed on test frames and the faster one (that keeps every frame) is used.
+- Measured: 40 s of 1080p30 documentary edit — 124 s (2.5.0) → 31 s (2.5.1) → 22 s (2.5.2) on a 4-core PC without a graphics card; a 37 s project with a video clip 15.7 s → 10.8 s.
+- Export tab shows the last export's speed, cores, encoder and frames written.
+
+**Documentary rhythm instead of repetition**
+- New **documentary pacing** (Animation → Auto motion → When transitions happen): straight cuts within a sentence, a dissolve where the narrator pauses (sometimes the style's film burn / light leak), a dip to black at a chapter or a long pause. Used automatically by styles with calm transitions; "On every image change" remains for Shorts / energetic styles.
+- Camera moves are mixed without a fixed cycle: no move repeats within three images, tall pictures prefer tilts, wide ones pans, and each image moves at its own slightly different strength.
+
 ## 2.5.1
 
 **Export about 4× faster, same high quality**
