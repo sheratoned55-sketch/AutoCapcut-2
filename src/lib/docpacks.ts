@@ -96,7 +96,23 @@ export const DOC_PACKS: DocPack[] = [
 ];
 
 /** Dark felt / linen desk surface (History Desk). */
+// The felt texture never changes for a frame size: it is painted once
+// (1400 fibres + a vignette) and then placed with one drawImage per frame.
+let feltCache: { W: number; H: number; c: OffscreenCanvas | HTMLCanvasElement } | null = null;
 export function feltDesk(ctx: Ctx, W: number, H: number, a = 1) {
+  if (a <= 0) return;
+  try {
+    if (!feltCache || feltCache.W !== W || feltCache.H !== H) {
+      const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+      feltPaint((c as any).getContext('2d') as Ctx, W, H, 1);
+      feltCache = { W, H, c };
+    }
+    ctx.save(); ctx.globalAlpha *= a;
+    ctx.drawImage(feltCache.c as CanvasImageSource, 0, 0, W, H);
+    ctx.restore();
+  } catch { feltPaint(ctx, W, H, a); }
+}
+function feltPaint(ctx: Ctx, W: number, H: number, a: number) {
   ctx.fillStyle = `rgba(26,36,33,${a})`; ctx.fillRect(0, 0, W, H);
   ctx.save(); ctx.globalAlpha = a;
   for (let i = 0; i < 1400; i++) {

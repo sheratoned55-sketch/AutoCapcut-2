@@ -691,6 +691,65 @@ export interface MixerInput {
   sfx: SfxEvent[];
 }
 
+/**
+ * Integrated loudness (LUFS) of planar audio, ITU-R BS.1770-4: K-weighting
+ * (high shelf + high pass), 400 ms blocks with 75 % overlap, absolute gate
+ * −70 LUFS and relative gate −10 LU. Returns -Infinity for silence.
+ */
+export function integratedLoudness(chs: Float32Array[], sr: number): number {
+  if (!chs.length || !chs[0].length) return -Infinity;
+  // K-weighting filter coefficients for this sample rate (libebur128 form;
+  // at 48 kHz they equal the coefficients printed in BS.1770)
+  const shelf = (() => {
+    const fc = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+    const K = Math.tan((Math.PI * fc) / sr), Vh = Math.pow(10, G / 20), Vb = Math.pow(Vh, 0.4996667741545416);
+    const a0 = 1 + K / Q + K * K;
+    return [(Vh + (Vb * K) / Q + K * K) / a0, (2 * (K * K - Vh)) / a0, (Vh - (Vb * K) / Q + K * K) / a0, (2 * (K * K - 1)) / a0, (1 - K / Q + K * K) / a0];
+  })();
+  const hp = (() => {
+    const fc = 38.13547087602444, Q = 0.5003270373238773;
+    const K = Math.tan((Math.PI * fc) / sr), a0 = 1 + K / Q + K * K;
+    return [1, -2, 1, (2 * (K * K - 1)) / a0, (1 - K / Q + K * K) / a0];
+  })();
+  const step = Math.round(sr * 0.1); // 100 ms = a quarter block
+  const n = chs[0].length, nStep = Math.floor(n / step);
+  if (nStep < 4) return -Infinity;
+  const e = new Float64Array(nStep); // K-weighted energy per 100 ms, summed over channels (weight 1 for L/R)
+  const [s0, s1, s2, s3, s4] = shelf, [h0, h1, h2, h3, h4] = hp;
+  for (let ci = 0; ci < chs.length; ci++) {
+    const x = chs[ci];
+    // a mono voice played on both channels: measure once, count twice
+    if (chs.indexOf(x) < ci) continue;
+    const times = chs.filter((c) => c === x).length;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0, z1 = 0, z2 = 0;
+    for (let k = 0; k < nStep; k++) {
+      let acc = 0;
+      for (let i = k * step, end = i + step; i < end; i++) {
+        const v = x[i];
+        const y = s0 * v + s1 * x1 + s2 * x2 - s3 * y1 - s4 * y2;
+        const z = h0 * y + h1 * y1 + h2 * y2 - h3 * z1 - h4 * z2;
+        x2 = x1; x1 = v; y2 = y1; y1 = y; z2 = z1; z1 = z;
+        acc += z * z;
+      }
+      e[k] += acc * times;
+    }
+  }
+  // 400 ms blocks (4 steps), 75 % overlap
+  const blocks: number[] = [];
+  for (let k = 0; k + 4 <= nStep; k++) blocks.push((e[k] + e[k + 1] + e[k + 2] + e[k + 3]) / (4 * step));
+  const lufs = (z: number) => -0.691 + 10 * Math.log10(z);
+  const abs = blocks.filter((z) => z > 0 && lufs(z) > -70);
+  if (!abs.length) return -Infinity;
+  const relGate = lufs(abs.reduce((a, b) => a + b, 0) / abs.length) - 10;
+  const rel = abs.filter((z) => lufs(z) > relGate);
+  return lufs(rel.reduce((a, b) => a + b, 0) / rel.length);
+}
+
+/** LUFS target for loudness normalisation (YouTube playback level). */
+export const LOUDNESS_TARGET = -14;
+
+const loudnessCache = new WeakMap<object, number>();
+
 export class AudioMixer {
   private voiceCh: Float32Array[] = [];
   private musicCh: Float32Array[] = [];
@@ -719,7 +778,17 @@ export class AudioMixer {
     }
     this.sfxOut.sort((a, b) => a.start - b.start);
     for (let c = 0; c < inp.channels; c++) this.hp.push({ x: 0, y: 0 });
+    if (inp.mix.loudness && inp.voice && this.voiceCh.length) {
+      let L = loudnessCache.get(inp.voice);
+      if (L === undefined) { L = integratedLoudness(this.voiceCh, this.vRate); loudnessCache.set(inp.voice, L); }
+      const vol = inp.mix.voiceVolume ?? 1;
+      const voiced = L + 20 * Math.log10(Math.max(1e-6, vol));
+      // one fixed gain for the whole mix (voice, music and sounds keep their balance)
+      if (Number.isFinite(voiced)) this.normGain = Math.max(0.1, Math.min(8, Math.pow(10, (LOUDNESS_TARGET - voiced) / 20)));
+    }
   }
+  /** loudness normalisation gain (1 = off) */
+  readonly normGain: number = 1;
 
   /** Planar f32 for output samples [o0, o0+n). */
   render(o0: number, n: number): Float32Array {
@@ -785,6 +854,7 @@ export class AudioMixer {
         }
       }
     }
+    if (this.normGain !== 1) for (let i = 0; i < out.length; i++) out[i] *= this.normGain;
     this.limit(out, n, channels, o0);
     return out;
   }

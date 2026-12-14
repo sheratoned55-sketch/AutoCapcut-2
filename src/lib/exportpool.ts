@@ -83,7 +83,7 @@ export class FramePool {
           if (m.type === 'ready') { if (m.info) this.info = m.info; this.idle.push(w); res(); }
           else if (m.type === 'frame') this.deliver(m.i, m.frame);
           else if (m.type === 'need') this.serve(w, m.id, m.req);
-          else if (m.type === 'done') { if (m.stats) { for (const k of ['src', 'draw', 'convert', 'n', 'snap', 'copy', 'conv'] as const) this.stats[k] += m.stats[k] || 0; if (m.stats.slow?.length) { const g = globalThis as { __acSlow?: [number, number][] }; (g.__acSlow ||= []).push(...m.stats.slow); } } this.idle.push(w); this.pump(); }
+          else if (m.type === 'done') { if (m.stats) { for (const k of ['src', 'draw', 'convert', 'n', 'snap', 'copy', 'conv'] as const) this.stats[k] += m.stats[k] || 0; if (m.stats.slow?.length) { const g = globalThis as { __acSlow?: [number, number, number][] }; (g.__acSlow ||= []).push(...m.stats.slow); } } this.idle.push(w); this.pump(); }
           else if (m.type === 'error') { const err = new Error(m.message); this.fail(err); rej(err); }
         };
         w.onerror = (ev) => { const err = new Error(ev.message || 'render worker failed'); this.fail(err); rej(err); };

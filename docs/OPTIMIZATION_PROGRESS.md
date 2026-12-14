@@ -43,6 +43,8 @@ duration (`scratchpad/tplb`):
 | ex-photo-card | 94.4 ms | 44–53 ms |
 | all 277 templates, mean | 9.1 ms | 5.2 ms |
 | "Focus pull" template animation (5 templates) | 19.7 ms | 15.3 ms |
+| pk11 graphics on the felt desk (texture cached) | 8.0–10.6 ms | 4.4–4.9 ms |
+| hd-clipping (felt desk) | 23.4 ms | 15.7 ms |
 
 In the 30-clip export the Prestige quote alone had taken 43.7 s of 130 s of
 drawing (34 %).
@@ -85,11 +87,25 @@ p2/p4/p6, AMF speed/balanced/quality, VideoToolbox realtime on Fast) — not
 measurable here. Resolution, frame rate and frame count are identical in all
 modes.
 
+## Tried and dropped (measured, no gain)
+
+- Cached sprite for big soft card shadows (photo-stack, desk polaroids):
+  photo-stack 72.6 → 64.7 ms but hd-desk-photo 34.1 → 36.4 ms. Not worth
+  the extra code; reverted. The cost there is drawing the rotated photo
+  itself.
+- Localising main-thread pictures inside each worker (copy into the worker's
+  own bitmap): 97.7 → 109.7 s on the 30-clip export. Reverted.
+
 ## Other changes in this round
 
 - Audio: the final mix had a hard clip at ±1; now a peak limiter (ceiling
   0.98, 60 ms release). Below the ceiling the output is bit-identical
   (unit test `scratchpad/limtest.ts`).
+- Loudness normalisation (opt-in): ITU-R BS.1770-4 meter (K-weighting in
+  the libebur128 form, gating −70 LUFS / −10 LU). Verified: 0 dBFS 997 Hz
+  sine on one channel = −3.01 LUFS (spec value), −20 dBFS stereo = −20.00;
+  a −20 LUFS voice comes out at −14.00 LUFS (`scratchpad/lufstest.ts`).
+  Measuring costs ≈ 0.5 s per minute of stereo audio, once per export.
 - Editing intensity (Minimal / Professional / Dynamic / High Retention /
   Cinematic). Professional = the style exactly as designed (unit test
   `scratchpad/inttest.ts`).

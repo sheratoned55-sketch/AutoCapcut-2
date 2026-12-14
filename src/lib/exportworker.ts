@@ -56,7 +56,7 @@ self.onmessage = async (e: MessageEvent<Init | Render | Bitmap | { type: 'close'
     } else if (m.type === 'render' && st) {
       const s = st;
       const dur = Math.round(1_000_000 / s.fps);
-      const st2 = { src: 0, draw: 0, convert: 0, n: 0, snap: 0, copy: 0, conv: 0, slow: [] as [number, number][] };
+      const st2 = { src: 0, draw: 0, convert: 0, n: 0, snap: 0, copy: 0, conv: 0, slow: [] as [number, number, number][] };
       for (let i = m.from; i < m.to; i++) {
         if (s.mask[i]) continue; // a video clip is on screen: the main thread draws this one
         const time = s.remap ? s.remap(i / s.fps) : i / s.fps;
@@ -67,7 +67,7 @@ self.onmessage = async (e: MessageEvent<Init | Render | Bitmap | { type: 'close'
         renderTimelineFrame(s.ctx, time, s.rc);
         // diagnostic only: force the deferred drawing to finish here so its cost is counted as drawing
         if (s.flush) s.ctx.getImageData(0, 0, 1, 1);
-        b = performance.now(); st2.draw += b - a; if (s.flush) st2.slow.push([b - a, time]); a = b; st2.n++;
+        b = performance.now(); st2.draw += b - a; if (s.flush) st2.slow.push([b - a, time, i - m.from]); a = b; st2.n++;
         if (s.i420) {
           // ready-to-encode YUV for FFmpeg (zero-copy hand-over)
           const yuv = s.yuv ? s.yuv.convert(s.canvas) : canvasToI420(s.canvas, s.ctx, s.W, s.H, s.scratch);

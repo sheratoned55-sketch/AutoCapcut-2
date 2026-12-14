@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.1.0
+
+**Faster export — the slow parts found by measuring every frame**
+- Each frame's drawing is now timed in the export workers, so slow parts show up by name. The biggest one: the **Prestige pack** (Documentary pack 6) blurred the whole frame once for every word of its "pull into focus" text — up to 1.7 s per frame. Each line is now blurred in a small canvas of its own: **272.9 → ≈12 ms per frame**, same look (PSNR ≥ 53 dB vs before).
+- Photo templates with a sepia / black-and-white / blurred photo (photo cards, polaroids, desk photos, the blurred backdrop of the Photo Card) filter the picture once instead of on every frame: ex-photo-card 94 → ≈50 ms.
+- The "Focus pull" template animation blurs at half size (blur hides the step): 19.7 → 15.3 ms on average.
+- The felt desk texture (History Desk / pack 11) is painted once: pk11 graphics 10.6 → 4.9 ms.
+- Frames are read back from the drawing canvas ≈7× faster and converted to video format (YUV) ≈1.7× faster, with bit-identical output.
+- Average drawing cost over all 277 templates: 9.1 → 5.2 ms per 1080p frame.
+- Measured on the same 120 s / 3600-frame 1080p project on a 4-core test machine without a graphics card: **220.1 s (v2.8.1) → 162.4 s**, every frame in the file. Details: `docs/OPTIMIZATION_PROGRESS.md`.
+
+**Export modes**
+- Export tab → **Export mode**: **Fast** (quickest encoder settings), **Balanced** (default, unchanged), **Max quality** (slower encoder settings, CRF 18 and up to 1.4× the bitrate). Same resolution, frame rate and every frame in all three. Measured with x264: Fast uses 2.7× less encoder CPU (−0.7 dB PSNR at the same bitrate), Max quality +1.4 dB PSNR for 1.8× the encoder CPU.
+- Quick Sync / NVENC / AMF get the matching presets. On a Mac, Apple VideoToolbox is tried as the hardware encoder.
+
+**Editing intensity**
+- Auto motion → **Editing intensity**: Minimal, Professional (the style exactly as designed — default), Dynamic, High Retention, Cinematic. Changes camera-move strength, shot rhythm, punch-ins on key words and transition length; never image timing or content.
+
+**Sound**
+- The final mix no longer hard-clips when voice, music and sounds add up above full scale: a smooth peak limiter turns just those moments down. Below full scale the sound is bit-identical.
+- Voiceover → **Loudness normalize (−14 LUFS)** (off by default): one fixed volume change for the whole mix so the voice measures −14 LUFS (ITU-R BS.1770), YouTube's playback level.
+
 ## 3.0.0
 
 **New export engine — simple, one pass, on the graphics chip**

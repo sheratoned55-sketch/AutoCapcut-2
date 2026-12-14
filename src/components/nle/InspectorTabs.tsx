@@ -204,8 +204,11 @@ export function AudioTab() {
     <div>
       <Section title="Voiceover (your recording)">
         <Slider label="Volume" value={voice} min={0} max={3} step={0.05} onChange={setVoice} format={(v) => `${Math.round(v * 100)}%`} />
-        <p className="text-2xs text-ink-400">Quality-preserving gain (no pitch or speed change). Louder is clamped so it never distorts.</p>
+        <p className="text-2xs text-ink-400">Quality-preserving gain (no pitch or speed change). Peaks above full scale are smoothly limited so it never distorts.</p>
         <Toggle checked={m.noiseClean} onChange={(v) => set({ noiseClean: v })} label="Noise clean" hint="Cuts low hum/rumble and soft room hiss" />
+        <div data-qa="loudness">
+          <Toggle checked={!!m.loudness} onChange={(v) => set({ loudness: v })} label="Loudness normalize (−14 LUFS)" hint="Export only: one fixed volume change so the voice sits at YouTube's level; music and sounds keep their balance" />
+        </div>
       </Section>
 
       <Section title="Silence remover">

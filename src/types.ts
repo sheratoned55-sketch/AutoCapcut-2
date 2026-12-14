@@ -400,6 +400,12 @@ export interface AudioMixSettings {
   sfxEvents?: { id: string; time: number; kind: string }[];
   /** gentle hum/rumble clean on the voice */
   noiseClean: boolean;
+  /**
+   * Loudness normalisation: the whole mix is turned up or down (one fixed gain)
+   * so the voice measures −14 LUFS (ITU-R BS.1770), YouTube's playback level.
+   * Volume only — nothing else about the sound changes. Default off.
+   */
+  loudness?: boolean;
 }
 
 export interface SilenceSettings {
