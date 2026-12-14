@@ -29,9 +29,24 @@ count, duration, audio stream).
 | v2.8.1 | 220.1 s | 17 frames/s | 2632 MB | 3600 / 3600 |
 | v3.0.0 (CPU fallback) | 231.6 s | 16 frames/s | 2363 MB | 3600 / 3600 |
 | + fast readback + fused YUV | 189.1 s | 19 frames/s | 2377 MB | 3600 / 3600 |
-| + template fixes (v3.1.0) | 162.4 s | 23 frames/s | 2358 MB | 3600 / 3600 |
+| + template fixes | 162.4 s | 23 frames/s | 2358 MB | 3600 / 3600 |
+| **v3.1.0 Balanced** (default) | **156.3 s** | 24 frames/s | 2322 MB | 3600 / 3600 |
+| **v3.1.0 Fast** | **132.4 s** | 28 frames/s | 2222 MB | 3600 / 3600 |
+| v3.1.0 Max quality | 181.7 s | 20 frames/s | 2378 MB | 3600 / 3600 |
 
-v3.1.0 vs v2.8.1: **26 % less time** on this project (220.1 → 162.4 s).
+v3.1.0 vs v2.8.1 on this project: Balanced **29 % less time**
+(220.1 → 156.3 s), Fast **40 % less time** (220.1 → 132.4 s).
+Run-to-run noise on this machine is about ±5 % (same build, 30-clip
+project: 64.7 – 73.5 s).
+
+Picture check of the finished files (ffmpeg psnr over all 3600 frames):
+v3.1.0 Balanced vs the same pipeline before this round's template fixes:
+average 47.2 dB, lowest frame 41.8 dB — the fixes do not change the picture.
+Against the v2.8.1 file: average 44.5 dB, but 183 frames between 33.8 and
+38 dB, all inside Explorer photo templates (ex-photo-card, ex-strip-reveal,
+ex-compare, ex-triple-split). That difference already existed before this
+round: since v2.9 the CPU path bakes the grade's colour layers into each
+picture, so photos shown inside templates now carry the grade too.
 
 Per-template drawing cost, 1080p software canvas, mean over the template's
 duration (`scratchpad/tplb`):
@@ -113,10 +128,14 @@ modes.
 - Diagnostics: `globalThis.__acProfileFlush = true` before export makes the
   workers time each frame's real drawing (per-frame list in `__acSlow`).
 
+- Worker chunk size 8 / 16 / 24 frames: 70.4 / 70.5 / 66.3 s average of two
+  30-clip runs — inside the noise, kept at 8 (less memory).
+
 ## Still open / next steps
 
-- Single frames of ≈100–200 ms at the start of a worker's chunk (≈6 % of
-  drawing time); suspected GC or cold caches — not fixed.
+- The first frame of each worker chunk draws in ≈72 ms vs ≈33 ms for the
+  rest (measured by chunk position); bigger chunks did not help measurably.
+  Cause not found.
 - Big soft shadows on photo cards (photo-stack, desk collage: 40–70 ms).
 - Template-look colour filters (Noir / Old paper / Neon) add ≈25 ms per
   template frame.

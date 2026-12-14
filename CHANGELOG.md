@@ -9,7 +9,7 @@
 - The felt desk texture (History Desk / pack 11) is painted once: pk11 graphics 10.6 → 4.9 ms.
 - Frames are read back from the drawing canvas ≈7× faster and converted to video format (YUV) ≈1.7× faster, with bit-identical output.
 - Average drawing cost over all 277 templates: 9.1 → 5.2 ms per 1080p frame.
-- Measured on the same 120 s / 3600-frame 1080p project on a 4-core test machine without a graphics card: **220.1 s (v2.8.1) → 162.4 s**, every frame in the file. Details: `docs/OPTIMIZATION_PROGRESS.md`.
+- Measured on the same 120 s / 3600-frame 1080p project on a 4-core test machine without a graphics card: **220.1 s (v2.8.1) → 156.3 s** (Balanced, −29 %) and **132.4 s** (Fast, −40 %), every frame in the file. Details: `docs/OPTIMIZATION_PROGRESS.md`.
 
 **Export modes**
 - Export tab → **Export mode**: **Fast** (quickest encoder settings), **Balanced** (default, unchanged), **Max quality** (slower encoder settings, CRF 18 and up to 1.4× the bitrate). Same resolution, frame rate and every frame in all three. Measured with x264: Fast uses 2.7× less encoder CPU (−0.7 dB PSNR at the same bitrate), Max quality +1.4 dB PSNR for 1.8× the encoder CPU.
