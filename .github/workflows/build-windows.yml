@@ -158,8 +158,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AutoCapcut for Windows v2.9.0 (latest)
+          name: AutoCapcut for Windows v3.0.0 (latest)
           body: |
+            **v3.0.0 — new export engine: one pass on the graphics chip, like the preview.** No workers, no start-up test: the graphics chip draws each frame and converts it to video, and FFmpeg encodes with Quick Sync / NVENC / AMF (or x264). Plus: watch the preview in **Full HD** and **full screen** (double-click the picture) — good for screen recording.
+
             **v2.9.0 — export fixed for laptops: frames are drawn on the graphics chip (Intel UHD / Iris, AMD, NVIDIA) and converted to video there, instead of on the CPU.** At the start of a long export the app tests the graphics chip and the CPU on your project and uses the faster one. Thin laptops that dropped to ~5 frames/s are fast again; the video always keeps the frame rate you chose.
 
             **v2.8.1 — every Documentary pack now has its own sound design (typing, stamps, projector, glitches, HUD blips, cinematic hits…) and its own chapter transition (film burn, light leak, glitch, zoom-through, wipe…); the Style tab previews each pack's animation.**
@@ -219,9 +221,9 @@ jobs:
             - **Audio:** silence remover (non-destructive, Undo), background music with auto-duck, 31 built-in SFX with auto sound design, voice clean.
             - **Export:** 16:9 + 9:16 + 1:1 in one job, streamed to your chosen folder, thumbnail grab, image credits file, recipes.
 
-            **How to know you have this build:** the app shows **`v2.9.0`** in the status bar.
+            **How to know you have this build:** the app shows **`v3.0.0`** in the status bar.
 
-            **No-install option:** download **AutoCapcut-Portable-2.9.0.exe** and double-click it.
-            Or install with **AutoCapcut-Setup-2.9.0.exe** (uninstall an old version first).
+            **No-install option:** download **AutoCapcut-Portable-3.0.0.exe** and double-click it.
+            Or install with **AutoCapcut-Setup-3.0.0.exe** (uninstall an old version first).
           files: release/*.exe
           prerelease: false

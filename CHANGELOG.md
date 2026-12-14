@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.0
+
+**New export engine — simple, one pass, on the graphics chip**
+- The export engine is rebuilt to work like the preview: the graphics chip (Intel UHD / Iris, AMD, NVIDIA) draws every frame in one place — no render workers, no start-up test, no extra steps. It also converts each frame to video format (YUV) itself. While it draws the next frame, the previous one is already being handed to FFmpeg, so neither the CPU nor the graphics chip waits.
+- FFmpeg encodes with Intel Quick Sync / NVENC / AMF when the PC has one, else x264, which now has the CPU almost to itself because drawing no longer uses it.
+- Only on a PC without a usable graphics chip (e.g. a blocked driver) are frames drawn by the CPU cores, automatically.
+- The progress bar shows the real speed ("speed 35 frames/s (video 30 fps)"). The video always has the frame rate you chose, with every frame.
+- Verified in the desktop app: 1200 / 1200 frames in the right order, audio intact, identical picture to the previous engine (PSNR 41.8 dB; every frame ≥ 36.8 dB).
+
+**Watch in Full HD / full screen**
+- Program Monitor → **HD**: the preview is drawn at 1920×1080 instead of 960×540, with pictures loaded sharp at that size.
+- **Full screen** (button or double-click the picture) always plays in Full HD — good for watching and for screen recording. Esc leaves full screen.
+
 ## 2.9.0
 
 **Export fixed for laptops: drawing moves to the graphics chip**

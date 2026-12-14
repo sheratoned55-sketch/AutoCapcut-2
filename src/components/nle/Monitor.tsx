@@ -27,8 +27,17 @@ export function Monitor() {
   const [busy, setBusy] = useState(false);
 
   const ratio = project.videoExport?.aspectRatio || '16:9';
-  const dims = frameDims('720p', ratio);
-  const scale = Math.min(1, PREVIEW_W / Math.max(dims.w, dims.h));
+  // Full HD: in full screen (for watching / screen recording) or when "HD" is on
+  const [full, setFull] = useState(false);
+  const [hd, setHd] = useState(false);
+  useEffect(() => {
+    const on = () => setFull(!!document.fullscreenElement && document.fullscreenElement === canvasRef.current);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+  const big = full || hd;
+  const dims = frameDims(big ? '1080p' : '720p', ratio);
+  const scale = big ? 1 : Math.min(1, PREVIEW_W / Math.max(dims.w, dims.h));
   const W = Math.round(dims.w * scale), H = Math.round(dims.h * scale);
 
   // Compose (memoised on the parts of the project that affect rendering).
@@ -86,6 +95,12 @@ export function Monitor() {
     }
   }, [W, H]);
   useEffect(() => () => { cache.current.forEach((b) => (b as any).close?.()); cache.current.clear(); }, [project.id]);
+  // Preview size changed (Full HD on/off): reload the pictures at the new size so they stay sharp
+  useEffect(() => {
+    cache.current.forEach((b) => (b as any).close?.()); cache.current.clear();
+    ensureAround(timeRef.current);
+    dirtyRef.current = true;
+  }, [W, H, ensureAround]);
   // Clips changed (auto build, re-fetch, replace) → reload sources around the playhead.
   useEffect(() => {
     const ids = new Set([...project.clips.map((c) => c.media.id), ...templatePhotoIds(project)]);
@@ -347,12 +362,15 @@ export function Monitor() {
             options={[{ value: '16:9', label: '16:9' }, { value: '9:16', label: '9:16' }, { value: '1:1', label: '1:1' }]} onChange={setRatio} />
           <IconBtn title="Safe margins" active={safe} onClick={() => setSafe(!safe)}><Grid3x3 size={15} /></IconBtn>
           <IconBtn title="Grab thumbnail (PNG)" onClick={grabThumbnail} disabled={busy || !project.clips.length}>{busy ? <Loader2 size={15} className="animate-spin" /> : <Camera size={15} />}</IconBtn>
-          <IconBtn title="Fullscreen" onClick={() => canvasRef.current?.requestFullscreen?.()}><Maximize2 size={15} /></IconBtn>
+          <button data-qa="monitor-hd" title="Full HD preview (1920×1080) — sharper, uses a bit more power" onClick={() => setHd(!hd)}
+            className={`text-2xs font-semibold px-1.5 py-0.5 rounded border ${hd ? 'border-accent text-white bg-accent-soft' : 'border-ink-600 text-ink-300 hover:text-white'}`}>HD</button>
+          <IconBtn title="Full screen in Full HD (double-click the picture; Esc to leave) — good for screen recording" onClick={() => canvasRef.current?.requestFullscreen?.()}><Maximize2 size={15} /></IconBtn>
         </div>
       </div>
       <div className="flex-1 min-h-0 flex items-center justify-center p-3">
         <div className="relative max-w-full max-h-full" style={{ aspectRatio: `${W}/${H}`, height: '100%' }}>
-          <canvas ref={canvasRef} width={W} height={H} className="w-full h-full bg-black rounded-sm" onClick={toggle} />
+          <canvas ref={canvasRef} width={W} height={H} className="w-full h-full bg-black rounded-sm" style={{ objectFit: 'contain' }} onClick={toggle}
+            onDoubleClick={() => (document.fullscreenElement ? document.exitFullscreen() : canvasRef.current?.requestFullscreen?.())} />
           {safe && (
             <div className="pointer-events-none absolute inset-0">
               <div className="absolute border border-white/30" style={{ inset: '5%' }} />

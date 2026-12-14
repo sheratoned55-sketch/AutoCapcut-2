@@ -9,6 +9,7 @@
 import type { VideoExportInput, TimelineRenderCtx, DrawSource } from './render';
 import { RESOLUTIONS, frameDims, renderTimelineFrame, clipAt, seekVideo } from './render';
 import { rgbaToI420 } from './yuv';
+import type { GpuYuv } from './gpuyuv';
 
 export interface FfmpegBridge {
   ffxAvailable: () => Promise<boolean>;
@@ -33,7 +34,7 @@ export async function pickFfmpegEncoder(bridge: FfmpegBridge, W: number, H: numb
   return { chosen: chosen || null, all: list };
 }
 
-export async function exportWithFfmpeg(input: VideoExportInput & { bridge: FfmpegBridge; filename: string; encoder: string; encoderLabel: string }): Promise<{ path: string; frames: number; seconds: number }> {
+export async function exportWithFfmpeg(input: VideoExportInput & { bridge: FfmpegBridge; filename: string; encoder: string; encoderLabel: string; gpuYuv?: GpuYuv | null }): Promise<{ path: string; frames: number; seconds: number }> {
   const { bridge, settings, clips, videoElements } = input;
   const fps = settings.fps;
   const { w: W, h: H } = frameDims(settings.resolution, settings.aspectRatio || '16:9');
@@ -93,13 +94,16 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
 
     // ── 3. Frames: from the render workers, or drawn here when a video clip is on screen ──
     const frameSource = input.frameSourceFactory ? await input.frameSourceFactory(totalFrames, W, H, fps) : null;
+    // Direct engine: every frame is drawn by the graphics chip, exactly like the
+    // preview, and converted to YUV there; read-back is pipelined one frame behind.
+    const gy = frameSource ? null : input.gpuYuv || null;
     let canvas: OffscreenCanvas | HTMLCanvasElement | null = null;
     let ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
     let rc: TimelineRenderCtx | null = null;
-    const drawHere = async (i: number): Promise<Uint8Array> => {
+    const drawHere = async (i: number): Promise<Uint8Array | null> => {
       if (!ctx) {
         canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
-        ctx = (canvas as any).getContext('2d', { alpha: false, willReadFrequently: true });
+        ctx = (canvas as any).getContext('2d', gy ? { alpha: false } : { alpha: false, willReadFrequently: true });
         (ctx as any).imageSmoothingEnabled = true; (ctx as any).imageSmoothingQuality = 'medium';
         const getSource = (id: string): DrawSource | null => input.imageBitmaps.get(id) || videoElements?.get(id) || null;
         rc = input.renderCtxFactory ? input.renderCtxFactory(getSource, W, H) : { clips, animCfgs: input.clipAnimations, transitions: input.transitions || {}, getSource, W, H, fit: settings.imageFit || 'cover' };
@@ -113,6 +117,7 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
       const pf = input.beforeFrame?.(time);
       if (pf) await pf;
       renderTimelineFrame(ctx!, time, rc!);
+      if (gy) { gy.submit(canvas!); return null; }
       return rgbaToI420(ctx!.getImageData(0, 0, W, H).data, W, H);
     };
 
@@ -122,8 +127,11 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
       checkCancel();
       let data: Uint8Array | null = frameSource ? await frameSource.next(i) : null;
       if (!data) data = await drawHere(i);
-      inflight.push(bridge.ffxFrame(data));
-      if (inflight.length >= 6) await inflight.shift();
+      if (!data && gy && gy.pending >= 2) data = await gy.collect();
+      if (data) {
+        inflight.push(bridge.ffxFrame(data));
+        if (inflight.length >= 6) await inflight.shift();
+      }
       const now = performance.now();
       if (now - lastReport > 400) {
         lastReport = now;
@@ -132,7 +140,9 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
         report(0.1 + (i / totalFrames) * 0.88, `Rendering — frame ${i + 1}/${totalFrames} · speed ${rate.toFixed(0)} frames/s (video ${fps} fps) · ${input.encoderLabel} · ~${left >= 3600 ? `${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min` : left >= 60 ? `${Math.floor(left / 60)} min ${left % 60}s` : `${left}s`} left`);
       }
     }
+    while (gy && gy.pending) inflight.push(bridge.ffxFrame(await gy.collect()));
     await Promise.all(inflight);
+    gy?.dispose();
 
     // ── 4. Finish ──
     report(0.99, 'Finishing the MP4…');

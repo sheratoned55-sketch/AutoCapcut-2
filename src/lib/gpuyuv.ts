@@ -102,8 +102,71 @@ export class GpuYuv {
     return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(this.renderer);
   }
 
+  // ── pipelined read-back: the graphics chip converts frame N while the
+  // CPU already builds frame N+1; the bytes are collected one frame later.
+  private ring: { pbo: WebGLBuffer; sync: WebGLSync | null }[] = [];
+  private head = 0;
+  private queued = 0;
+
+  /** Start converting the frame on `src` (non-blocking). Collect it later with `collect()`. */
+  submit(src: OffscreenCanvas | HTMLCanvasElement | ImageBitmap): void {
+    const gl = this.gl;
+    if (!this.ring.length) {
+      for (let k = 0; k < 3; k++) {
+        const pbo = gl.createBuffer()!;
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+        gl.bufferData(gl.PIXEL_PACK_BUFFER, this.out.length, gl.STREAM_READ);
+        this.ring.push({ pbo, sync: null });
+      }
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    }
+    const slot = this.ring[(this.head + this.queued) % this.ring.length];
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+    gl.readPixels(0, 0, this.W / 4, (this.H * 3) / 2, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    slot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    this.queued++;
+  }
+
+  /** Frames submitted but not collected yet. */
+  get pending(): number { return this.queued; }
+
+  /** The oldest submitted frame's I420 bytes (waits for the graphics chip if needed). */
+  async collect(): Promise<Uint8Array> {
+    const gl = this.gl;
+    const slot = this.ring[this.head];
+    if (slot.sync) {
+      // poll without blocking the page; usually already done
+      for (let n = 0; n < 2000; n++) {
+        const st = gl.clientWaitSync(slot.sync, 0, 0);
+        if (st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED || st === gl.WAIT_FAILED) break;
+        await new Promise<void>((r) => setTimeout(r, n < 20 ? 0 : 1));
+      }
+      gl.deleteSync(slot.sync); slot.sync = null;
+    }
+    const buf = new Uint8Array(this.out.length);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, buf);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.head = (this.head + 1) % this.ring.length;
+    this.queued--;
+    return buf;
+  }
+
+  /** Free the graphics-chip resources. */
+  dispose() {
+    const gl = this.gl;
+    for (const r of this.ring) { if (r.sync) gl.deleteSync(r.sync); gl.deleteBuffer(r.pbo); }
+    this.ring = [];
+    gl.deleteTexture(this.tex);
+    (gl.getExtension('WEBGL_lose_context') as { loseContext(): void } | null)?.loseContext();
+  }
+
   /** I420 bytes of the frame drawn on `src` (a fresh buffer the caller may transfer). */
-  convert(src: OffscreenCanvas | ImageBitmap): Uint8Array {
+  convert(src: OffscreenCanvas | HTMLCanvasElement | ImageBitmap): Uint8Array {
     const gl = this.gl;
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
