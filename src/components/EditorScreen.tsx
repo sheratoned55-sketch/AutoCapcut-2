@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../store';
 import { useExportLive } from '../lib/exportlive';
-import { Segment, Clip, CapCutTemplate, AnimCategory, ClipAnim, ClipTransition, VideoExportSettings, ResolutionPreset, AspectRatio, ImageFit } from '../types';
+import { Segment, Clip, CapCutTemplate, AnimCategory, ClipAnim, ClipTransition, VideoExportSettings, ResolutionPreset, AspectRatio, ImageFit, ExportMode } from '../types';
 import { parseScriptFull, detectScriptMode, parseSegments, verifySegmentFill, segmentPreview, type SegmentVerification } from '../lib/matching';
 import { ValidationReport } from '../lib/export';
 import { buildPartOffsets } from '../lib/audio';
@@ -1557,6 +1557,7 @@ export function VideoExportSection() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [imageFit, setImageFit] = useState<ImageFit>('cover');
   const [audioVolume, setAudioVolume] = useState(1);
+  const [mode, setMode] = useState<ExportMode>('balanced');
   const exporting = !!store.videoExportState?.active;
 
   useEffect(() => {
@@ -1566,6 +1567,7 @@ export function VideoExportSection() {
       if (project.videoExport.aspectRatio) setAspectRatio(project.videoExport.aspectRatio);
       if (project.videoExport.imageFit) setImageFit(project.videoExport.imageFit);
       if (typeof project.videoExport.audioVolume === 'number') setAudioVolume(project.videoExport.audioVolume);
+      if (project.videoExport.mode) setMode(project.videoExport.mode);
     }
   }, [project?.id]);
 
@@ -1573,7 +1575,7 @@ export function VideoExportSection() {
   const safeName = project.name.replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'Untitled';
 
   const handleExport = () => {
-    store.startVideoExport({ resolution, fps, aspectRatio, imageFit, audioVolume });
+    store.startVideoExport({ resolution, fps, aspectRatio, imageFit, audioVolume, mode });
   };
 
   const res = RESOLUTIONS[resolution];
@@ -1641,6 +1643,24 @@ export function VideoExportSection() {
           </div>
         </div>
         <div>
+          <label className="block text-xs text-ink-300 mb-1">Export mode</label>
+          <div className="flex gap-1" data-qa="export-mode">
+            {([['fast', 'Fast'], ['balanced', 'Balanced'], ['quality', 'Max quality']] as [ExportMode, string][]).map(([m, label]) => (
+              <button
+                key={m}
+                data-qa={`export-mode-${m}`}
+                onClick={() => setMode(m)}
+                title={m === 'fast' ? 'Quickest encoder settings — same size, frame rate and every frame; file quality very slightly lower at the same bitrate' : m === 'quality' ? 'Slower encoder settings and a higher bitrate ceiling — best picture, larger file, slower export' : 'Default: good balance of speed and picture quality'}
+                className={`px-3 py-2 text-sm rounded-lg border transition-colors ${
+                  mode === m ? 'bg-purple-600 border-purple-500 text-white' : 'bg-ink-750 border-ink-500 text-ink-200 hover:bg-ink-600'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
           <label className="block text-xs text-ink-300 mb-1">Voice volume</label>
           <div className="flex items-center gap-2 h-[38px]">
             <input
@@ -1654,7 +1674,7 @@ export function VideoExportSection() {
         </div>
       </div>
       {(() => {
-        const estBytes = estimateExportBytes(resolution, project.audioDuration || 0);
+        const estBytes = estimateExportBytes(resolution, project.audioDuration || 0, mode);
         const big = estBytes > 2 * 1_073_741_824;
         return (
           <div className="text-xs text-ink-400">

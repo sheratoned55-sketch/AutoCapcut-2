@@ -8,7 +8,7 @@
 // nothing dropped — and the main window only forwards finished frames.
 import type { VideoExportInput, TimelineRenderCtx, DrawSource } from './render';
 import { RESOLUTIONS, frameDims, renderTimelineFrame, clipAt, seekVideo } from './render';
-import { rgbaToI420 } from './yuv';
+import { canvasToI420 } from './yuv';
 import type { GpuYuv } from './gpuyuv';
 
 export interface FfmpegBridge {
@@ -16,7 +16,7 @@ export interface FfmpegBridge {
   ffxProbe: (W: number, H: number, fps: number) => Promise<{ encoder: string; label: string; hw: boolean; ok: boolean; fps: number; error: string }[]>;
   ffxAudioOpen: () => Promise<string>;
   ffxAudioWrite: (file: string, chunk: Uint8Array) => Promise<boolean>;
-  ffxStart: (o: { filename: string; W: number; H: number; fps: number; encoder: string; bitrate: number; audio: { file: string; sampleRate: number; channels: number } | null }) => Promise<string>;
+  ffxStart: (o: { filename: string; W: number; H: number; fps: number; encoder: string; bitrate: number; audio: { file: string; sampleRate: number; channels: number } | null; mode?: 'fast' | 'balanced' | 'quality' }) => Promise<string>;
   ffxFrame: (data: Uint8Array) => Promise<boolean>;
   ffxFinish: () => Promise<{ ok: boolean; path?: string; error?: string }>;
   ffxAbort: (o?: { audioFile?: string }) => Promise<boolean>;
@@ -97,7 +97,7 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
 
     // ── 2. Start FFmpeg ──
     checkCancel();
-    const outPath = await bridge.ffxStart({ filename: input.filename, W, H, fps, encoder: input.encoder, bitrate, audio });
+    const outPath = await bridge.ffxStart({ filename: input.filename, W, H, fps, encoder: input.encoder, bitrate, audio, mode: settings.mode || 'balanced' });
     lap('start');
 
     // ── 3. Frames: from the render workers, or drawn here when a video clip is on screen ──
@@ -108,6 +108,7 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
     let canvas: OffscreenCanvas | HTMLCanvasElement | null = null;
     let ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
     let rc: TimelineRenderCtx | null = null;
+    const scratch: { buf: Uint8Array | null } = { buf: null };
     const drawHere = async (i: number): Promise<Uint8Array | null> => {
       if (!ctx) {
         canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
@@ -129,7 +130,7 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
       lap('draw');
       prof.framesDrawnHere++;
       if (gy) { gy.submit(canvas!); lap('convert'); return null; }
-      const out = rgbaToI420(ctx!.getImageData(0, 0, W, H).data, W, H);
+      const out = canvasToI420(canvas!, ctx!, W, H, scratch);
       lap('convert');
       return out;
     };

@@ -1,7 +1,7 @@
 // Builds the v2 render hooks (auto motion, punch-ins, grade, grain, vignette,
 // templates, captions) + the SFX event list from a project. Both the live
 // monitor and the MP4 exporter call this, so preview == export.
-import { CaptionStyleDef, Clip, ClipTransition, MediaItem, MotionStyleId, Project, TemplateInstance } from '../types';
+import { CaptionStyleDef, Clip, ClipTransition, MediaItem, MotionStyleId, Project, TemplateInstance, EditIntensity } from '../types';
 import { TimelineRenderCtx, DrawSource } from './render';
 import { motionTransform, DEFAULT_AUTO_ANIM, DEFAULT_GRADE, drawGrain, drawGradeTints, drawVignette, gradeFilter, kenBurnsPlan, kenBurnsTransform, meanLuminance, punchScale } from './fx';
 import { buildCaptionLines, CapLine, drawCaptions, resolveCaptionStyle, toCallouts } from './captions';
@@ -38,11 +38,38 @@ function h01(...parts: (string | number)[]): number {
   return ((h >>> 0) % 100000) / 100000;
 }
 
+/**
+ * Editing intensity on top of the chosen style. 'professional' (default) is
+ * the style exactly as designed; the others scale camera-move strength, shot
+ * length, punch-ins and transition length. Image timing never changes.
+ */
+export const INTENSITY: Record<EditIntensity, { name: string; desc: string; amount: number; shot: number; defShot: number; punch: boolean | null; trans: number }> = {
+  minimal: { name: 'Minimal', desc: 'Gentle moves, long shots, no punch-ins', amount: 0.55, shot: 1.5, defShot: 0, punch: false, trans: 1.2 },
+  professional: { name: 'Professional', desc: 'The style exactly as designed', amount: 1, shot: 1, defShot: 0, punch: null, trans: 1 },
+  dynamic: { name: 'Dynamic', desc: 'Stronger moves, shorter shots, punch-ins on key words', amount: 1.25, shot: 0.8, defShot: 3.5, punch: true, trans: 0.85 },
+  'high-retention': { name: 'High Retention', desc: 'Fast shot rhythm, strong moves and punch-ins to hold attention', amount: 1.4, shot: 0.65, defShot: 2.5, punch: true, trans: 0.7 },
+  cinematic: { name: 'Cinematic', desc: 'Slow, smooth moves, long shots, longer transitions', amount: 0.8, shot: 1.3, defShot: 5, punch: false, trans: 1.4 },
+};
+
+/** Auto animation settings with the editing intensity applied. */
+export function effectiveAutoAnim(project: Project) {
+  const aa = { ...DEFAULT_AUTO_ANIM, ...(project.autoAnimation || {}) };
+  const I = INTENSITY[aa.intensity || 'professional'];
+  if (!I || aa.intensity === 'professional' || !aa.intensity) return aa;
+  return {
+    ...aa,
+    kenBurnsAmount: Math.max(0.01, Math.min(0.3, aa.kenBurnsAmount * I.amount)),
+    shotLength: aa.shotLength ? Math.max(1.5, aa.shotLength * I.shot) : I.defShot,
+    punchIn: I.punch === null ? aa.punchIn : I.punch,
+    transitionDuration: Math.max(0.15, Math.min(2, aa.transitionDuration * I.trans)),
+  };
+}
+
 /** Transitions that suit a calm documentary edit. */
 const SOFT = new Set(['dissolve', 'fade-black', 'fade-white', 'film-burn', 'light-leak', 'wipe-left', 'flash-black', 'flash-white']);
 
 export function transitionPacing(project: Project): 'documentary' | 'every-cut' | 'hard-cut' {
-  const aa = { ...DEFAULT_AUTO_ANIM, ...(project.autoAnimation || {}) };
+  const aa = effectiveAutoAnim(project);
   if (aa.pacing) return aa.pacing;
   const set = aa.transitionSet?.length ? aa.transitionSet : AUTO_SETS[aa.style || 'documentary'] || ['dissolve'];
   return aa.transition === 'auto' && set.every((t) => SOFT.has(t)) ? 'documentary' : 'every-cut';
@@ -61,7 +88,7 @@ function pauseAt(words: { start: number; end: number }[], t: number): number | n
 
 export function effectiveTransitions(project: Project): Record<string, ClipTransition> {
   const user = project.transitions || {};
-  const aa = { ...DEFAULT_AUTO_ANIM, ...(project.autoAnimation || {}) };
+  const aa = effectiveAutoAnim(project);
   if (!aa.enabled || aa.transition === 'none') return user;
   const out: Record<string, ClipTransition> = { ...user };
   const set = aa.transition === 'auto'
@@ -127,7 +154,7 @@ function keywordTimes(lines: CapLine[], minGap = 3): number[] {
 
 export function composeProject(project: Project, captionPresets: CaptionStyleDef[] = []): ComposeResult {
   const clips: Clip[] = project.clips;
-  const aa = { ...DEFAULT_AUTO_ANIM, ...(project.autoAnimation || {}) };
+  const aa = effectiveAutoAnim(project);
   const grade = { ...DEFAULT_GRADE, ...(project.grade || {}) };
   const mix = { ...DEFAULT_AUDIO_MIX, ...(project.audioMix || {}), sfx: { ...DEFAULT_AUDIO_MIX.sfx, ...(project.audioMix?.sfx || {}) } };
   const capSet = project.captions;

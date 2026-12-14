@@ -168,7 +168,15 @@ export interface VideoExportSettings {
   imageFit: ImageFit;
   /** Voiceover volume multiplier (1 = original). Quality-preserving gain. */
   audioVolume?: number;
+  /**
+   * Encoder trade-off (same resolution, frame rate and every frame in all three):
+   * 'fast' = quickest encoder settings, 'balanced' = default,
+   * 'quality' = slower encoder settings and a higher bitrate ceiling.
+   */
+  mode?: ExportMode;
 }
+
+export type ExportMode = 'fast' | 'balanced' | 'quality';
 
 // ─── v2: captions, templates, colour, auto animation, audio mix ──
 
@@ -348,7 +356,15 @@ export interface AutoAnimationSettings {
   shotLength?: number;
   /** transition used at a chapter / very long pause (default: dip to black) */
   chapterTransition?: string;
+  /**
+   * How busy the edit feels, on top of the chosen style (default 'professional'
+   * = the style exactly as designed). Changes camera-move strength, shot
+   * rhythm, punch-ins and transition length; never timing or content.
+   */
+  intensity?: EditIntensity;
 }
+
+export type EditIntensity = 'minimal' | 'professional' | 'dynamic' | 'high-retention' | 'cinematic';
 
 export type MotionStyleId = 'documentary' | 'storytelling' | 'cinematic' | 'viral' | 'handheld' | 'slideshow' | 'news' | 'dreamy' | 'trailer' | 'explainer'
   | 'velocity' | 'beat-pulse' | 'parallax' | 'orbit' | 'tilt-up' | 'tilt-down' | 'snap-zoom' | 'diagonal-drift' | 'vertigo'

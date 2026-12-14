@@ -1355,7 +1355,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const startPool = async (mode: 'gpu' | 'cpu', n: number, totalFrames: number, W: number, H: number, fps: number, mask: Uint8Array, output: 'videoframe' | 'i420') => {
       decoder.setTintBake(mode === 'cpu' ? tintOf : null);
       const p = new FramePool(totalFrames, W * H > 2_100_000 ? 4 : 8);
-      await p.start(n, { project, presets, decoder, W, H, fps, mask, output, render: mode, tintsBaked: mode === 'cpu' });
+      await p.start(n, { project, presets, decoder, W, H, fps, mask, output, render: mode, tintsBaked: mode === 'cpu', profileFlush: !!(globalThis as { __acProfileFlush?: boolean }).__acProfileFlush });
       return p;
     };
     const parallel = (output: 'videoframe' | 'i420', cpuEncoder = false) => canRenderInParallel(project) ? async (totalFrames: number, W: number, H: number, fps: number) => {
@@ -1420,6 +1420,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const sec = (x: number) => `${(x / 1000).toFixed(1)}s`;
               addLog(`Export profile: total ${sec(pr.total)} · audio mix ${sec(pr.audio)} · ffmpeg start ${sec(pr.start)} · pictures ${sec(pr.sources)} · drawing ${sec(pr.draw)} · YUV ${sec(pr.convert)} · waiting for workers ${sec(pr.workerWait)} · waiting for graphics chip ${sec(pr.gpuWait)} · waiting for encoder ${sec(pr.encodeWait)} · finish ${sec(pr.finish)} · frames here ${pr.framesDrawnHere} / from workers ${pr.framesFromWorkers}${ps && ps.n ? ` · per worker frame: pictures ${(ps.src / ps.n).toFixed(1)} ms, drawing ${(ps.draw / ps.n).toFixed(1)} ms, YUV ${(ps.convert / ps.n).toFixed(1)} ms` : ''}`);
               (globalThis as { __acLastProfile?: unknown }).__acLastProfile = { ...pr, worker: ps ? { ...ps } : null };
+              if ((globalThis as { __acProfileFlush?: boolean }).__acProfileFlush) (globalThis as { __acLastProject?: unknown }).__acLastProject = project;
             }
             setLastExportStats({ at: Date.now(), text: msg, fps: fpsDone, encoder: enc.label });
             addLog(`Video export complete: ${settings.resolution} @ ${settings.fps}fps → ${res.path}`);

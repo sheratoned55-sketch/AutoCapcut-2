@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Music, Trash2, Play, Plus, Scissors, Undo2, Loader2, FolderOpen, Download, Save, ChevronDown, ChevronRight, Film } from 'lucide-react';
 import { useStore } from '../../store';
-import { MotionStyleId, AspectRatio, AudioMixSettings, AutoAnimationSettings, GradePresetId, GradeSettings, ImageFit, ResolutionPreset, VideoExportSettings } from '../../types';
+import { MotionStyleId, AspectRatio, AudioMixSettings, AutoAnimationSettings, GradePresetId, GradeSettings, ImageFit, ResolutionPreset, VideoExportSettings, ExportMode, EditIntensity } from '../../types';
 import { GRADES, DEFAULT_GRADE, DEFAULT_AUTO_ANIM, gradeFilter, MOTION_STYLES } from '../../lib/fx';
 import { DEFAULT_AUDIO_MIX, SFX_LIBRARY, SFX_CATEGORIES, synthSfx } from '../../lib/audiomix';
 import { SOUND_FLAVORS, flavorForPack } from '../../lib/sounddesign';
-import { composeProject, transitionPacing } from '../../lib/compose';
+import { composeProject, transitionPacing, INTENSITY } from '../../lib/compose';
 import { videoStyle } from '../../lib/videostyles';
 import { RESOLUTIONS, frameDims, estimateExportBytes, formatBytes } from '../../lib/render';
 import { AnimationPanel, ExportPanel, useImageUrls } from '../EditorScreen';
@@ -89,6 +89,10 @@ export function AnimationTab() {
         <div className={a.enabled ? 'space-y-2.5' : 'space-y-2.5 opacity-40 pointer-events-none'}>
           <Select label="Style" value={a.style || 'documentary'} onChange={(v) => set({ style: v as AutoAnimationSettings['style'] })}
             options={[{ value: 'documentary', label: 'Documentary (calm)' }, { value: 'true-crime', label: 'True crime (film burns)' }, { value: 'ai-story', label: 'AI story (zoom cuts)' }, { value: 'energetic', label: 'Energetic (fast)' }]} />
+          <div data-qa="edit-intensity">
+            <Select label="Editing intensity" value={a.intensity || 'professional'} onChange={(v) => set({ intensity: v as EditIntensity })}
+              options={(Object.keys(INTENSITY) as EditIntensity[]).map((k) => ({ value: k, label: `${INTENSITY[k].name} — ${INTENSITY[k].desc}` }))} />
+          </div>
           <Toggle checked={a.kenBurns} onChange={(v) => set({ kenBurns: v })} label="Camera motion" hint="Alternating moves — never the same twice in a row" />
           <Select label="Motion style" value={a.motionStyle || 'documentary'} onChange={(v) => set({ motionStyle: v })}
             options={MOTION_STYLES.map((m) => ({ value: m.id, label: `${m.name} — ${m.desc}` }))} />
@@ -299,7 +303,7 @@ export function ExportTab() {
   const [capcut, setCapcut] = useState(false);
   const exporting = !!store.videoExportState?.active;
   const outDur = project.silence?.enabled ? project.audioDuration - project.silence.cuts.reduce((s, c) => s + c.end - c.start, 0) : project.audioDuration;
-  const est = estimateExportBytes(ve.resolution, outDur || 0) * ratios.length;
+  const est = estimateExportBytes(ve.resolution, outDur || 0, ve.mode) * ratios.length;
   const toggleRatio = (r: AspectRatio) => setRatios((cur) => (cur.includes(r) ? (cur.length > 1 ? cur.filter((x) => x !== r) : cur) : [...cur, r]));
 
   return (
@@ -310,6 +314,12 @@ export function ExportTab() {
         <div>
           <span className="block text-xs text-ink-200 mb-1">Frame rate</span>
           <Segmented value={String(ve.fps) as '30' | '60'} onChange={(v) => set({ fps: Number(v) as 30 | 60 })} options={[{ value: '30', label: '30 fps' }, { value: '60', label: '60 fps' }]} />
+        </div>
+        <div data-qa="export-mode">
+          <span className="block text-xs text-ink-200 mb-1">Export mode</span>
+          <Segmented value={ve.mode || 'balanced'} onChange={(v) => set({ mode: v as ExportMode })}
+            options={[{ value: 'fast', label: 'Fast' }, { value: 'balanced', label: 'Balanced' }, { value: 'quality', label: 'Max quality' }]} />
+          <p className="text-2xs text-ink-400 mt-1">{(ve.mode || 'balanced') === 'fast' ? 'Quickest encoder settings. Same size, frame rate and every frame; picture very slightly softer at the same file size.' : ve.mode === 'quality' ? 'Slower encoder settings and up to 1.4× the bitrate: best picture, bigger file, slower export.' : 'Recommended: good speed and picture quality.'}</p>
         </div>
         <div data-qa="encoder-pref">
           <Select label="Encoder" value={store.settings?.exportEncoder || 'auto'}

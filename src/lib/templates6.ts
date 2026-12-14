@@ -4,6 +4,7 @@
 // stamps, an old paper map with a red route, a glitch statement for turning
 // points, a checklist that ticks itself and sticky notes.
 import type { TemplateDef, TemplateDrawArgs } from './templates';
+import { drawFiltered } from './filtercache';
 import type { DrawSource } from './render';
 import { font, wrap, EASINGS, clamp01 } from './templates';
 import { feltDesk } from './docpacks';
@@ -33,9 +34,7 @@ function cover(ctx: Ctx, src: DrawSource | null | undefined, x: number, y: numbe
   try {
     const [sw, sh] = srcSize(src);
     const sc = Math.max(w / sw, h / sh);
-    if (filter) (ctx as any).filter = filter;
-    ctx.drawImage(src as CanvasImageSource, x + (w - sw * sc) / 2, y + (h - sh * sc) / 2, sw * sc, sh * sc);
-    if (filter) (ctx as any).filter = 'none';
+    drawFiltered(ctx, src as CanvasImageSource, filter, x + (w - sw * sc) / 2, y + (h - sh * sc) / 2, sw * sc, sh * sc);
   } catch { ctx.fillStyle = '#39413e'; ctx.fillRect(x, y, w, h); }
 }
 const photo = (a: D, i: number): DrawSource | null => a.photos?.[i] ?? (i % 2 === 0 ? a.curr : a.next || a.curr);

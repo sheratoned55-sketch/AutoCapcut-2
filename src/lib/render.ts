@@ -26,8 +26,9 @@ const ASPECT: Record<AspectRatio, [number, number]> = {
 };
 
 /** Rough exported file size in bytes for a resolution over `durationSec`. */
-export function estimateExportBytes(resolution: ResolutionPreset, durationSec: number): number {
-  const videoBits = RESOLUTIONS[resolution].bitrate;
+export function estimateExportBytes(resolution: ResolutionPreset, durationSec: number, mode?: 'fast' | 'balanced' | 'quality'): number {
+  // the quality mode allows a 1.4× higher bitrate ceiling (see electron/ffexport.cjs)
+  const videoBits = RESOLUTIONS[resolution].bitrate * (mode === 'quality' ? 1.4 : 1);
   const audioBits = 128_000;
   return Math.round(((videoBits + audioBits) * Math.max(0, durationSec)) / 8);
 }

@@ -121,11 +121,66 @@ const expo = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * clamp01(x)));
 const back = (x: number) => EASINGS.back(clamp01(x));
 const hash = (n: number) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
 
-function setFont(ctx: Ctx, P: DocPack, px: number, small = false) {
+function setFont(ctx: Ctx, P: DocPack, px: number, small = false): string {
   font(ctx, small ? P.weight2 : P.weight, px, small ? P.family2 : P.family);
-  (ctx as any).letterSpacing = `${Math.round(px * (small ? Math.min(0.12, P.track + 0.04) : P.track))}px`;
+  const ls = `${Math.round(px * (small ? Math.min(0.12, P.track + 0.04) : P.track))}px`;
+  (ctx as any).letterSpacing = ls;
+  return ls;
 }
 const unset = (ctx: Ctx) => { (ctx as any).letterSpacing = '0px'; };
+
+// ─── blur entrance, drawn small ───────────────────────────────────
+// A css blur filter set on the frame itself makes the canvas blur a
+// full-frame layer for every word: up to 1.7 s per 1080p frame when the
+// drawing is done in software (export workers). Instead the line is drawn
+// sharp into a scratch canvas just big enough for it, blurred there, and
+// placed on the frame — same look, a few milliseconds.
+type Scratch = OffscreenCanvas | HTMLCanvasElement;
+const scratchCanvases: Scratch[] = [];
+function scratchCanvas(i: number, w: number, h: number): Scratch {
+  let c = scratchCanvases[i];
+  if (!c) {
+    c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    scratchCanvases[i] = c;
+  }
+  if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); }
+  return c;
+}
+interface BlurLayer { g: Ctx; bx: number; by: number; bw: number; bh: number; cw: number; ch: number; k: number }
+function blurBegin(ctx: Ctx, x: number, y: number, w: number, h: number, spacing: string): BlurLayer | null {
+  const m = ctx.getTransform();
+  const k = Math.hypot(m.a, m.b);
+  if (!(k > 0.05) || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) return null; // rotated / skewed: keep the plain filter
+  // pixel-aligned box in device space
+  const dx0 = Math.floor(m.e + x * k), dy0 = Math.floor(m.f + y * m.d), dx1 = Math.ceil(m.e + (x + w) * k), dy1 = Math.ceil(m.f + (y + h) * m.d);
+  const cw = Math.max(1, dx1 - dx0), ch = Math.max(1, dy1 - dy0);
+  if (cw > 8192 || ch > 8192) return null;
+  const c = scratchCanvas(0, cw, ch);
+  const g = (c as any).getContext('2d') as Ctx;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, cw, ch);
+  g.setTransform(k, 0, 0, m.d, m.e - dx0, m.f - dy0);
+  // (spacing is passed in: Chrome reads letterSpacing back as '' inside save())
+  g.font = ctx.font; (g as any).letterSpacing = spacing;
+  g.textBaseline = ctx.textBaseline; g.textAlign = ctx.textAlign;
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; (g as any).filter = 'none';
+  return { g, bx: dx0, by: dy0, bw: cw, bh: ch, cw, ch, k };
+}
+function blurEnd(ctx: Ctx, L: BlurLayer, blurPx: number) {
+  const c1 = scratchCanvases[0];
+  const c2 = scratchCanvas(1, L.cw, L.ch);
+  const g2 = (c2 as any).getContext('2d') as Ctx;
+  g2.setTransform(1, 0, 0, 1, 0, 0);
+  g2.clearRect(0, 0, L.cw, L.ch);
+  (g2 as any).filter = `blur(${blurPx.toFixed(1)}px)`;
+  g2.drawImage(c1 as CanvasImageSource, 0, 0, L.cw, L.ch, 0, 0, L.cw, L.ch);
+  (g2 as any).filter = 'none';
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.shadowColor = 'transparent';
+  ctx.drawImage(c2 as CanvasImageSource, 0, 0, L.cw, L.ch, L.bx, L.by, L.bw, L.bh);
+  ctx.restore();
+}
 
 /** Full-frame card background in the pack's treatment. */
 function background(ctx: Ctx, P: DocPack, W: number, H: number, k: number, strong = true) {
@@ -180,7 +235,7 @@ function packText(ctx: Ctx, P: DocPack, lines: string[], x: number, y: number, p
   const align = opts.align || 'center';
   const lh = px * (opts.lh || 1.12);
   const color = opts.color || P.ink;
-  setFont(ctx, P, px, opts.small);
+  const spacing = setFont(ctx, P, px, opts.small);
   ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   const L = lines.map((l) => (P.upper && !opts.small ? l.toUpperCase() : l));
   let maxW = 0;
@@ -220,7 +275,13 @@ function packText(ctx: Ctx, P: DocPack, lines: string[], x: number, y: number, p
     else if (P.enter === 'glitch') { lineAlpha = lineT < 0 ? 0 : lineT < 0.08 ? 0.5 : 1; jx = lineT < 0.35 ? (hash(Math.floor(lineT * 40) + li) - 0.5) * px * 0.3 : 0; }
     if (lineT < 0 && P.enter !== 'word' && P.enter !== 'letter' && P.enter !== 'type') lineAlpha = 0;
     if (sc !== 1) { ctx.translate(x, ly); ctx.scale(sc, sc); ctx.translate(-x, -ly); }
-    if (blur > 0.3) (ctx as any).filter = `blur(${blur.toFixed(1)}px)`;
+    let bl: BlurLayer | null = null;
+    if (blur > 0.3) {
+      const pad = blur * 3 + px * 0.3, half = Math.max(lh * 0.5, px * 0.8);
+      bl = blurBegin(ctx, x0 - pad, ly - half - pad, lw + pad * 2, half * 2 + pad * 2, spacing);
+      if (!bl) (ctx as any).filter = `blur(${blur.toFixed(1)}px)`;
+    }
+    const dc = bl ? bl.g : ctx;
     for (const tok of words) {
       const tw = ctx.measureText(tok).width;
       if (/^\s+$/.test(tok)) { cx += tw; charsBefore += tok.length; continue; }
@@ -235,26 +296,27 @@ function packText(ctx: Ctx, P: DocPack, lines: string[], x: number, y: number, p
         if (P.enter === 'letter') { a = shown > 0 ? 1 : 0; }
       }
       if (visible) {
-        ctx.save();
-        ctx.globalAlpha *= Math.max(0, Math.min(1, a));
-        if (wsc !== 1) { ctx.translate(cx + tw / 2, ly + dy); ctx.scale(wsc, wsc); ctx.translate(-(cx + tw / 2), -ly); } else if (dy) ctx.translate(0, dy);
-        ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = px * 0.18; ctx.shadowOffsetY = px * 0.04;
+        dc.save();
+        dc.globalAlpha *= Math.max(0, Math.min(1, a));
+        if (wsc !== 1) { dc.translate(cx + tw / 2, ly + dy); dc.scale(wsc, wsc); dc.translate(-(cx + tw / 2), -ly); } else if (dy) dc.translate(0, dy);
+        dc.shadowColor = 'rgba(0,0,0,0.55)'; dc.shadowBlur = px * 0.18; dc.shadowOffsetY = px * 0.04;
         if (P.enter === 'glitch' && jx) {
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.fillStyle = hexA(P.accent, 0.7); ctx.fillText(visible, cx + jx, ly);
-          ctx.fillStyle = hexA(P.accent2, 0.7); ctx.fillText(visible, cx - jx, ly);
-          ctx.globalCompositeOperation = 'source-over';
+          dc.globalCompositeOperation = 'lighter';
+          dc.fillStyle = hexA(P.accent, 0.7); dc.fillText(visible, cx + jx, ly);
+          dc.fillStyle = hexA(P.accent2, 0.7); dc.fillText(visible, cx - jx, ly);
+          dc.globalCompositeOperation = 'source-over';
         }
-        if (P.enter === 'burn' && lineT < 0.6) { ctx.shadowColor = hexA('#fff2cc', 0.9); ctx.shadowBlur = px * (0.9 - lineT); }
-        ctx.fillStyle = fill; ctx.fillText(visible, cx + jx, ly);
+        if (P.enter === 'burn' && lineT < 0.6) { dc.shadowColor = hexA('#fff2cc', 0.9); dc.shadowBlur = px * (0.9 - lineT); }
+        dc.fillStyle = fill; dc.fillText(visible, cx + jx, ly);
         if (P.motif === 'marker' && opts.hi && opts.hi.has(clean) && visible.length === tok.length) {
-          ctx.shadowColor = 'transparent'; ctx.strokeStyle = P.accent; ctx.lineWidth = Math.max(2, px * 0.07); ctx.lineCap = 'round';
-          ctx.beginPath(); ctx.moveTo(cx, ly + px * 0.55); ctx.lineTo(cx + tw, ly + px * 0.5); ctx.stroke();
+          dc.shadowColor = 'transparent'; dc.strokeStyle = P.accent; dc.lineWidth = Math.max(2, px * 0.07); dc.lineCap = 'round';
+          dc.beginPath(); dc.moveTo(cx, ly + px * 0.55); dc.lineTo(cx + tw, ly + px * 0.5); dc.stroke();
         }
-        ctx.restore();
+        dc.restore();
       }
       cx += tw; charsBefore += tok.length; wordsBefore++;
     }
+    if (bl) blurEnd(ctx, bl, blur);
     (ctx as any).filter = 'none';
     // typewriter cursor
     if (P.enter === 'type' && t >= 0) {

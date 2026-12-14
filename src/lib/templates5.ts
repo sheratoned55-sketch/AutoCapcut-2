@@ -5,6 +5,7 @@
 // grid. Every one follows the template LOOK and works with every ANIMATION.
 // NOTE: helpers from ./templates are only used inside draw functions.
 import type { TemplateDef, TemplateDrawArgs } from './templates';
+import { drawFiltered } from './filtercache';
 import type { DrawSource } from './render';
 import { font, shadowText, EASINGS, clamp01, SANS, IMPACT, MONO, ACCENT, RED } from './templates';
 
@@ -55,9 +56,7 @@ function cover(ctx: Ctx, src: DrawSource | null | undefined, x: number, y: numbe
     const [sw, sh] = srcSize(src);
     const sc = Math.max(w / sw, h / sh);
     const dw = sw * sc, dh = sh * sc;
-    if (filter) (ctx as any).filter = filter;
-    ctx.drawImage(src as CanvasImageSource, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
-    if (filter) (ctx as any).filter = 'none';
+    drawFiltered(ctx, src as CanvasImageSource, filter, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
   } catch { ctx.fillStyle = '#1b2430'; ctx.fillRect(x, y, w, h); }
 }
 function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {

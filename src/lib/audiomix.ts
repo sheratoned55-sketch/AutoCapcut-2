@@ -785,7 +785,29 @@ export class AudioMixer {
         }
       }
     }
-    for (let i = 0; i < out.length; i++) { const s = out[i]; out[i] = s > 1 ? 1 : s < -1 ? -1 : s; }
+    this.limit(out, n, channels, o0);
     return out;
+  }
+
+  // Peak limiter on the final mix (replaces a hard clip at ±1). It only acts
+  // when voice + music + sounds together go over the ceiling: those samples
+  // are turned down and the gain comes back up smoothly (60 ms), instead of
+  // the waveform being flattened. Below the ceiling nothing changes.
+  private limGain = 1;
+  private limNext = 0;
+  private limit(out: Float32Array, n: number, channels: number, o0: number) {
+    const CEIL = 0.98;
+    if (o0 !== this.limNext) this.limGain = 1; // not the next block in order: start fresh
+    this.limNext = o0 + n;
+    const rel = 1 - Math.exp(-1 / (0.06 * this.inp.sampleRate));
+    let g = this.limGain;
+    for (let i = 0; i < n; i++) {
+      let peak = 0;
+      for (let c = 0; c < channels; c++) { const a = Math.abs(out[c * n + i]); if (a > peak) peak = a; }
+      const need = peak > CEIL ? CEIL / peak : 1;
+      g = Math.min(need, g + (1 - g) * rel);
+      if (g < 1) for (let c = 0; c < channels; c++) out[c * n + i] *= g;
+    }
+    this.limGain = g;
   }
 }
