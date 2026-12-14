@@ -65,6 +65,8 @@ export class FramePool {
 
   /** what the workers reported (GPU or CPU drawing, GPU YUV, graphics chip name) */
   info: { render: 'gpu' | 'cpu'; gpuYuv: boolean; renderer: string; software: boolean | null } | null = null;
+  /** summed worker time (ms) for picture waits, drawing and YUV conversion, and frames drawn */
+  stats = { src: 0, draw: 0, convert: 0, n: 0 };
 
   async start(n: number, init: { project: Project; presets: CaptionStyleDef[]; decoder: SharedDecoder; W: number; H: number; fps: number; mask: Uint8Array; output?: 'videoframe' | 'i420'; render?: 'gpu' | 'cpu'; tintsBaked?: boolean }) {
     this.decoder = init.decoder;
@@ -81,7 +83,7 @@ export class FramePool {
           if (m.type === 'ready') { if (m.info) this.info = m.info; this.idle.push(w); res(); }
           else if (m.type === 'frame') this.deliver(m.i, m.frame);
           else if (m.type === 'need') this.serve(w, m.id, m.req);
-          else if (m.type === 'done') { this.idle.push(w); this.pump(); }
+          else if (m.type === 'done') { if (m.stats) { this.stats.src += m.stats.src; this.stats.draw += m.stats.draw; this.stats.convert += m.stats.convert; this.stats.n += m.stats.n; } this.idle.push(w); this.pump(); }
           else if (m.type === 'error') { const err = new Error(m.message); this.fail(err); rej(err); }
         };
         w.onerror = (ev) => { const err = new Error(ev.message || 'render worker failed'); this.fail(err); rej(err); };

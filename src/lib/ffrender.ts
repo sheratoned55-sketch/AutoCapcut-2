@@ -34,7 +34,10 @@ export async function pickFfmpegEncoder(bridge: FfmpegBridge, W: number, H: numb
   return { chosen: chosen || null, all: list };
 }
 
-export async function exportWithFfmpeg(input: VideoExportInput & { bridge: FfmpegBridge; filename: string; encoder: string; encoderLabel: string; gpuYuv?: GpuYuv | null }): Promise<{ path: string; frames: number; seconds: number }> {
+/** Time spent in each stage of an export (milliseconds) — shown in the log and in Last export. */
+export interface ExportProfile { audio: number; start: number; sources: number; draw: number; convert: number; workerWait: number; gpuWait: number; encodeWait: number; finish: number; total: number; framesDrawnHere: number; framesFromWorkers: number }
+
+export async function exportWithFfmpeg(input: VideoExportInput & { bridge: FfmpegBridge; filename: string; encoder: string; encoderLabel: string; gpuYuv?: GpuYuv | null }): Promise<{ path: string; frames: number; seconds: number; profile: ExportProfile }> {
   const { bridge, settings, clips, videoElements } = input;
   const fps = settings.fps;
   const { w: W, h: H } = frameDims(settings.resolution, settings.aspectRatio || '16:9');
@@ -47,6 +50,9 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
   const report = (f: number, m: string) => input.onProgress?.(Math.max(0, Math.min(1, f)), m);
   const checkCancel = () => { if (input.signal?.cancelled) throw new Error('Export cancelled'); };
   const t0 = performance.now();
+  const prof: ExportProfile = { audio: 0, start: 0, sources: 0, draw: 0, convert: 0, workerWait: 0, gpuWait: 0, encodeWait: 0, finish: 0, total: 0, framesDrawnHere: 0, framesFromWorkers: 0 };
+  let mark = t0;
+  const lap = (k: 'audio' | 'start' | 'sources' | 'draw' | 'convert' | 'workerWait' | 'gpuWait' | 'encodeWait' | 'finish') => { const n = performance.now(); prof[k] += n - mark; mark = n; };
 
   // ── 1. Audio → temporary PCM file (mixed once, fast) ──
   let audio: { file: string; sampleRate: number; channels: number } | null = null;
@@ -87,10 +93,12 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
       }
       audio = { file: audioFile, sampleRate, channels };
     }
+    lap('audio');
 
     // ── 2. Start FFmpeg ──
     checkCancel();
     const outPath = await bridge.ffxStart({ filename: input.filename, W, H, fps, encoder: input.encoder, bitrate, audio });
+    lap('start');
 
     // ── 3. Frames: from the render workers, or drawn here when a video clip is on screen ──
     const frameSource = input.frameSourceFactory ? await input.frameSourceFactory(totalFrames, W, H, fps) : null;
@@ -116,21 +124,29 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
       }
       const pf = input.beforeFrame?.(time);
       if (pf) await pf;
+      lap('sources');
       renderTimelineFrame(ctx!, time, rc!);
-      if (gy) { gy.submit(canvas!); return null; }
-      return rgbaToI420(ctx!.getImageData(0, 0, W, H).data, W, H);
+      lap('draw');
+      prof.framesDrawnHere++;
+      if (gy) { gy.submit(canvas!); lap('convert'); return null; }
+      const out = rgbaToI420(ctx!.getImageData(0, 0, W, H).data, W, H);
+      lap('convert');
+      return out;
     };
 
     const inflight: Promise<boolean>[] = [];
     let lastReport = 0;
     for (let i = 0; i < totalFrames; i++) {
       checkCancel();
+      mark = performance.now();
       let data: Uint8Array | null = frameSource ? await frameSource.next(i) : null;
+      if (data) { prof.framesFromWorkers++; lap('workerWait'); }
       if (!data) data = await drawHere(i);
-      if (!data && gy && gy.pending >= 2) data = await gy.collect();
+      if (!data && gy && gy.pending >= 2) { data = await gy.collect(); lap('gpuWait'); }
       if (data) {
         inflight.push(bridge.ffxFrame(data));
         if (inflight.length >= 6) await inflight.shift();
+        lap('encodeWait');
       }
       const now = performance.now();
       if (now - lastReport > 400) {
@@ -140,15 +156,19 @@ export async function exportWithFfmpeg(input: VideoExportInput & { bridge: Ffmpe
         report(0.1 + (i / totalFrames) * 0.88, `Rendering — frame ${i + 1}/${totalFrames} · speed ${rate.toFixed(0)} frames/s (video ${fps} fps) · ${input.encoderLabel} · ~${left >= 3600 ? `${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min` : left >= 60 ? `${Math.floor(left / 60)} min ${left % 60}s` : `${left}s`} left`);
       }
     }
+    mark = performance.now();
     while (gy && gy.pending) inflight.push(bridge.ffxFrame(await gy.collect()));
     await Promise.all(inflight);
     gy?.dispose();
+    lap('encodeWait');
 
     // ── 4. Finish ──
     report(0.99, 'Finishing the MP4…');
     const res = await bridge.ffxFinish();
     if (!res.ok) throw new Error(`FFMPEG_FAILED: ${res.error || 'unknown error'}`);
-    return { path: res.path || outPath, frames: totalFrames, seconds: (performance.now() - t0) / 1000 };
+    lap('finish');
+    prof.total = performance.now() - t0;
+    return { path: res.path || outPath, frames: totalFrames, seconds: (performance.now() - t0) / 1000, profile: prof };
   } catch (e) {
     try { await bridge.ffxAbort({ audioFile }); } catch { /* ignore */ }
     throw e;

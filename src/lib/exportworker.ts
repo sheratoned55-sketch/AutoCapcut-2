@@ -56,22 +56,27 @@ self.onmessage = async (e: MessageEvent<Init | Render | Bitmap | { type: 'close'
     } else if (m.type === 'render' && st) {
       const s = st;
       const dur = Math.round(1_000_000 / s.fps);
+      const st2 = { src: 0, draw: 0, convert: 0, n: 0 };
       for (let i = m.from; i < m.to; i++) {
         if (s.mask[i]) continue; // a video clip is on screen: the main thread draws this one
         const time = s.remap ? s.remap(i / s.fps) : i / s.fps;
+        let a = performance.now();
         const p = s.win.ensure(time);
         if (p) await p;
+        let b = performance.now(); st2.src += b - a; a = b;
         renderTimelineFrame(s.ctx, time, s.rc);
+        b = performance.now(); st2.draw += b - a; a = b; st2.n++;
         if (s.i420) {
           // ready-to-encode YUV for FFmpeg (zero-copy hand-over)
           const yuv = s.yuv ? s.yuv.convert(s.canvas) : rgbaToI420(s.ctx.getImageData(0, 0, s.W, s.H).data, s.W, s.H);
+          st2.convert += performance.now() - a;
           post({ type: 'frame', i, frame: yuv }, [yuv.buffer]);
         } else {
           const frame = new VideoFrame(s.canvas, { timestamp: Math.round((i * 1_000_000) / s.fps), duration: dur });
           post({ type: 'frame', i, frame }, [frame as unknown as Transferable]);
         }
       }
-      post({ type: 'done', chunk: m.chunk });
+      post({ type: 'done', chunk: m.chunk, stats: st2 });
     } else if (m.type === 'close') {
       st?.win.close(); st = null;
       self.close();

@@ -1415,6 +1415,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const lr = lastRender as { mode: 'gpu' | 'cpu'; n: number; why: string } | null;
             const msg = `speed ${fpsDone.toFixed(0)} frames/s (video ${settings.fps} fps) · ${res.frames} frames in ${Math.floor(res.seconds / 3600) ? `${Math.floor(res.seconds / 3600)} h ` : ''}${Math.floor((res.seconds % 3600) / 60)} min ${Math.round(res.seconds % 60)} s · ${lr ? (lr.mode === 'gpu' ? `graphics chip draws (${lr.why})` : `${lr.n} CPU cores draw`) : '1 core draws'} · FFmpeg ${enc.label} · every frame encoded`;
             addLog(`Export speed: ${msg}`);
+            {
+              const pr = res.profile, ps = (pool as FramePool | null)?.stats;
+              const sec = (x: number) => `${(x / 1000).toFixed(1)}s`;
+              addLog(`Export profile: total ${sec(pr.total)} · audio mix ${sec(pr.audio)} · ffmpeg start ${sec(pr.start)} · pictures ${sec(pr.sources)} · drawing ${sec(pr.draw)} · YUV ${sec(pr.convert)} · waiting for workers ${sec(pr.workerWait)} · waiting for graphics chip ${sec(pr.gpuWait)} · waiting for encoder ${sec(pr.encodeWait)} · finish ${sec(pr.finish)} · frames here ${pr.framesDrawnHere} / from workers ${pr.framesFromWorkers}${ps && ps.n ? ` · per worker frame: pictures ${(ps.src / ps.n).toFixed(1)} ms, drawing ${(ps.draw / ps.n).toFixed(1)} ms, YUV ${(ps.convert / ps.n).toFixed(1)} ms` : ''}`);
+              (globalThis as { __acLastProfile?: unknown }).__acLastProfile = { ...pr, worker: ps ? { ...ps } : null };
+            }
             setLastExportStats({ at: Date.now(), text: msg, fps: fpsDone, encoder: enc.label });
             addLog(`Video export complete: ${settings.resolution} @ ${settings.fps}fps → ${res.path}`);
             tempUrls.forEach((u) => URL.revokeObjectURL(u));
